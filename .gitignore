@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Private workflow state
+**/data/
+*.sqlite*
+*.jsonl
+.env
+.env.*

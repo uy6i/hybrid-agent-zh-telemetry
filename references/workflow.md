@@ -1,0 +1,32 @@
+# 从任务到审计记录
+
+## 模型选择
+
+| 档位 | experiment 实验线 | creative 创作线 |
+|---|---|---|
+| T1 | luna | hydrogen |
+| T2 | opus | neon |
+| T3 | fable | carbon |
+
+[路由器](../scripts/workflow/src/hybrid_agent/router.py) 从 YAML 加载默认链、供应商、模型名、每千 Token 输入与输出单价、上下文容量和加价阈值。示例模型名、价格和阈值均可替换，实际可用性需向服务商核实。创作线入口默认禁用，需在配置中启用并提供相应凭据。
+
+- 起始档位按指定模型所属档位、显式档位、任务复杂度依次选择。长度至少 80 个字符或命中复杂关键词时从 T2 开始，其他任务从 T1 开始。
+- 首次优先选择可用的指定模型。随后依次考虑该档覆盖项、业务线默认项、同档其他可用模型，再考虑其他档位。记录回退原因。比如实验线指定 T2=neon，当 neon 禁用而 opus 可用时选 T2:opus。
+- mock 仍检查 enabled。hybrid 还检查所需凭据是否存在。models 命令不能验证授权或服务连通性。强制指定模型也可能回退，有严格供应商限制时先检查最终路由。
+
+## 状态与执行
+
+[AgentState](../scripts/workflow/src/hybrid_agent/state.py) 保存 thread_id、run_id、task、effective_task、route_plan、current_tier、current_model_key、escalation_history、门禁结果、审批反馈和累计用量。只跨节点传递可序列化数据，不传递携带凭据的 ResolvedModel。
+
+1. [图](../scripts/workflow/src/hybrid_agent/graph.py) 拒绝去除首尾空白后不足 4 个字符的输入。上下文守卫按汉字和其他字符粗估 Token。超过 MAX_CONTEXT_CHARS_IN_NODE（默认 24000）时保留上限的前 65% 和后 25%，在中间标注省略，原文仍在状态中。未截断时按当前模型加价阈值乘 CONTEXT_WARN_RATIO 预警。
+2. 执行前检查 MAX_GRAPH_STEPS（16）和 MAX_COST_USD（0.30）。预算检查不能限制已发出请求的最终费用。真实 [Crew](../scripts/workflow/src/hybrid_agent/crews/execution_crew.py) 顺序执行分析、复审，禁用 Agent 层任务重试。CREW_TIMEOUT_SECONDS 默认 90 秒，线程等待超时不保证底层网络请求已经取消。
+3. 复审输出 summary、key_findings、recommended_actions、confidence、risks。实际 used_tier、used_model_key、used_model 由程序覆盖。成功调用先记账，再检查置信度是否达到 CONFIDENCE_THRESHOLD（0.75）以及行动建议是否非空。
+4. 抛出异常和门禁失败各计一次失败，不能双计。MAX_STEP_RETRIES 默认 2，零表示不再重试。重试时 T1 → T2 → T3，重新执行上下文守卫。已处于 T3 时剩余预算内可同档重试。识别到 401 或无效令牌时直接熔断，不走升档。用户要求遇错停止时也停止外部批量任务。
+5. 通过门禁且 REQUIRE_HUMAN_APPROVAL 为真时中断并保留 SQLite 检查点。approve 结束，revise 将反馈送回执行链并保留累计值，reject 终止。关闭审批时通过门禁后直接完成。每次修订可能额外计费。
+
+## 统计与诊断
+
+- read_usage 读取对象或字典中的 prompt_tokens / completion_tokens，也支持 input_tokens / output_tokens。缺失、无效或为零的方向按文本补估，标记“含文本估算”。不可见提示和中间轮次可能漏算。失败且无用量时无法据此断定服务商没有扣费。
+- last_tokens_in、last_tokens_out 与 last_cost_usd 记录本轮。每轮费用为（输入量 × 输入单价 + 输出量 × 输出单价）÷ 1000。total_tokens_in、total_tokens_out 和 total_cost_usd 按成功返回的各轮相加，显示六位小数。mock 固定输入 320、输出 240、费用为零。
+- usage_panel 以本轮输入加输出估算占用，除以 context_window 得占比。容量和 context_cliff_tokens 分别减去占用，最低为零。达到预警比例（默认 80%）、达到阈值和超过阈值分别提示。Crew 多调用汇总量无法精确反映单次请求剩余窗口。加价提示不改变单价。
+- 通过 inspect 查询检查点，audit 按 thread_id 汇总 JSONL。一次审批周期应有一条等待、一条恢复。修订产生新周期。只统计 execute_crew 的用量，禁止重复累加面板。审计逐条四舍五入，可能与面板累计相差末位。检查点、任务和人工反馈可能涉及隐私，保留在本机。

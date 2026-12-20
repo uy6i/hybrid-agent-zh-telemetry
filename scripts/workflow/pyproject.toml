@@ -1,0 +1,24 @@
+[project]
+name = "hybrid-agent-zh-workflow"
+version = "0.1.0"
+description = "General-purpose engineering prototype: LangGraph deterministic skeleton + CrewAI node collaboration + hybrid local/cloud routing."
+requires-python = ">=3.11"
+dependencies = [
+    "langgraph>=0.3.0",
+    "langgraph-checkpoint-sqlite>=2.0.0",
+    "crewai>=0.100.0",
+    "pydantic>=2.7.0",
+    "python-dotenv>=1.0.1",
+    "pyyaml>=6.0.1",
+    "openai>=1.50.0",
+]
+
+[project.scripts]
+hybrid-agent = "hybrid_agent.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hybrid_agent"]
