@@ -1,6 +1,6 @@
 [project]
 name = "hybrid-agent-zh-workflow"
-version = "0.1.0"
+version = "0.2.0"
 description = "General-purpose engineering prototype: LangGraph deterministic skeleton + CrewAI node collaboration + hybrid local/cloud routing."
 requires-python = ">=3.11"
 dependencies = [
@@ -12,6 +12,9 @@ dependencies = [
     "pyyaml>=6.0.1",
     "openai>=1.50.0",
 ]
+
+[project.optional-dependencies]
+documents = ["pypdf>=4", "python-docx>=1.1"]
 
 [project.scripts]
 hybrid-agent = "hybrid_agent.cli:main"

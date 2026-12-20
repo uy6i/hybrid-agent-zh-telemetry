@@ -16,6 +16,10 @@ python -m unittest discover -s tests -v
 
 默认配置下，演示中 T1、T2 模拟失败，T3 成功。审批前和完成后均为 560 tokens，审计有 16 条事件。若仅需单独演示仪表盘，在仓库根目录运行第一行即可。
 
+## 文件操作
+
+在 scripts/workflow 中完成上面的安装后，运行 hybrid-agent edit 或双击该目录的“审批修改.cmd”。在 PowerShell 中打开 hybrid 模式时，请从同一个终端启动向导，桌面双击默认使用 mock。参见 [只读附件和审批编辑](files.md)。
+
 ## 手动验证暂停和恢复
 
 ```powershell

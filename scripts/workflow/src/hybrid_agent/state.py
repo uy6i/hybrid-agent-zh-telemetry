@@ -42,6 +42,10 @@ class ExecutionArtifact(BaseModel):
     used_model: str = "mock"
 
 
+class EditArtifact(ExecutionArtifact):
+    revised_text: str = Field(..., min_length=1, description='仅包含修改后的完整文件，不加解释或额外围栏')
+
+
 class HumanDecision(BaseModel):
     decision: Literal["approve", "revise", "reject"]
     feedback: str = ""
@@ -52,6 +56,8 @@ class AgentState(TypedDict, total=False):
     thread_id: str
     task: str
     effective_task: str
+    file_context: str
+    edit: dict[str, str]
     context: dict[str, Any]
     status: WorkflowStatus
 

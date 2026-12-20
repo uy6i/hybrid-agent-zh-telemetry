@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import uuid
+from dataclasses import replace
 from typing import Any, Literal
 
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -107,6 +108,8 @@ def build_graph(settings: Settings):
     def context_guard(state: AgentState) -> dict[str, Any]:
         """长上下文守卫：估算 token、预警价格悬崖，并对超长单节点输入执行安全截断摘要提示。"""
         task = state["task"]
+        if state.get("file_context"):
+            task += "\n\n" + state["file_context"]
         current_model_key = state.get("current_model_key", "luna")
         spec = router.models.get(current_model_key)
         est_tokens = router.estimate_tokens(task)
@@ -128,10 +131,17 @@ def build_graph(settings: Settings):
             )
             action = "compressed"
             note = f"原文 {len(task)} 字符超过单节点上限 {settings.max_context_chars_in_node}，已保留首尾并压缩中间段落"
-        elif est_tokens >= warn_limit:
-            action = "warn"
-            note = f"估算输入约 {est_tokens} tokens，已接近 {current_model_key} 价格悬崖 ({cliff})"
+        if est_tokens >= warn_limit:
+            level = "已达到或超过" if est_tokens >= cliff else "已接近"
+            warning = f"估算输入约 {est_tokens} tokens，{level} {current_model_key} 加价阈值（{cliff}）"
+            if action == "compressed":
+                note += "；压缩前" + warning
+            else:
+                action = "warn"
+                note = warning
 
+        if state.get("file_context"):
+            note = "已包含附件，" + note
         audit.log(
             run_id=state["run_id"],
             thread_id=state["thread_id"],
@@ -208,7 +218,11 @@ def build_graph(settings: Settings):
                 settings=settings,
                 router=router,
                 simulate_fail=should_simulate_fail,
+                editing=bool(state.get("edit")),
             )
+            if state.get("edit", {}).get("mode") == "mock":
+                result = replace(result, tokens_in=0, tokens_out=0, est_cost_usd=0.0,
+                                 usage_source="本地替换，未调用模型")
         except Exception as exc:
             auth_failed = (
                 getattr(exc, "status_code", None) == 401
@@ -333,7 +347,7 @@ def build_graph(settings: Settings):
                     model=resolved_next.spec.key,
                     details={"transition": note},
                 )
-        elif passed and settings.require_human_approval:
+        elif passed and (settings.require_human_approval or state.get('edit')):
             audit.log(
                 run_id=state["run_id"],
                 thread_id=state["thread_id"],
@@ -358,6 +372,8 @@ def build_graph(settings: Settings):
             "usage_panel": state.get("usage_panel", ""),
             "prompt": "请选择通过（approve）、修订（revise）或拒绝（reject），可附上反馈。",
         }
+        if state.get("edit"):
+            payload["edit_path"] = state["edit"]["path"]
         resume_value = interrupt(payload)
         decision = str((resume_value or {}).get("decision", "reject")).strip().lower()
         feedback = str((resume_value or {}).get("feedback", "")).strip()
@@ -371,7 +387,7 @@ def build_graph(settings: Settings):
             status="resumed",
             tier=state.get("current_tier", "T1"),
             model=state.get("current_model_key", ""),
-            details={"decision": decision, "feedback": feedback},
+            details={"decision": decision, "feedback": "" if state.get("edit") else feedback},
         )
         return {
             "step_count": _bump_step(state),
@@ -458,7 +474,7 @@ def build_graph(settings: Settings):
         state: AgentState,
     ) -> Literal["human_approval", "context_guard", "finalize", "fallback_degrade"]:
         if state.get("quality_passed"):
-            return "human_approval" if settings.require_human_approval else "finalize"
+            return "human_approval" if settings.require_human_approval or state.get("edit") else "finalize"
         if int(state.get("retry_count", 0)) <= settings.max_step_retries:
             return "context_guard"
         return "fallback_degrade"

@@ -42,6 +42,7 @@ class Settings:
     crew_timeout_seconds: int = int(os.getenv("CREW_TIMEOUT_SECONDS", "90"))
     confidence_threshold: float = float(os.getenv("CONFIDENCE_THRESHOLD", "0.75"))
     context_warn_ratio: float = float(os.getenv("CONTEXT_WARN_RATIO", "0.80"))
+    max_file_bytes: int = int(os.getenv("MAX_FILE_BYTES", "2097152"))
     max_context_chars_in_node: int = int(os.getenv("MAX_CONTEXT_CHARS_IN_NODE", "24000"))
     require_human_approval: bool = _get_bool("REQUIRE_HUMAN_APPROVAL", True)
 

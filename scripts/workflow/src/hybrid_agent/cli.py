@@ -8,6 +8,7 @@ from langgraph.types import Command
 
 from hybrid_agent.audit import AuditLogger
 from hybrid_agent.config import get_settings
+from hybrid_agent.file_input import FileInputError, read_files
 from hybrid_agent.graph import build_graph
 from hybrid_agent.router import HybridRouter
 
@@ -54,6 +55,8 @@ def main() -> None:
 
     p_run = sub.add_parser("run", help="启动一个新的工作流线程")
     p_run.add_argument("--task", required=True, help="任务描述")
+    p_run.add_argument("--file", action="append", default=[], metavar="路径",
+                       help="只读附件，可重复传入，默认每个最多 2 MiB。内容会保存到本地检查点，hybrid 下会发送给模型。")
     p_run.add_argument("--thread-id", default=uuid.uuid4().hex, help="持久化线程 ID")
     p_run.add_argument("--profile", choices=["experiment", "creative"], default="experiment", help="业务线（experiment 或 creative）")
     p_run.add_argument("--tier", choices=["T1", "T2", "T3"], default="", help="强制从指定档位起步")
@@ -72,8 +75,28 @@ def main() -> None:
     p_audit = sub.add_parser("audit", help="查看指定线程的 JSONL 审计轨迹与成本汇总")
     p_audit.add_argument("--thread-id", required=True, help="线程 ID")
 
+    edit = sub.add_parser("edit", help="交互式修改文件，查看差异后决定是否保存")
+    edit.add_argument("--file", help="workspace 内的文本文件，不填则从列表选择")
+    edit.add_argument("--task", help="修改要求，不填则逐步提示")
+    for name, title in [("review", "继续审批文件修改"), ("undo", "预览并撤销一次文件修改")]:
+        sub.add_parser(name, help=title).add_argument("thread_id")
+
     args = parser.parse_args()
     settings = get_settings()
+
+    if args.command in {"edit", "review", "undo"}:
+        from hybrid_agent.edit_cli import wizard
+        try:
+            wizard(args, settings)
+        except (EOFError, KeyboardInterrupt):
+            print("\n已退出。未确认的修改不会写入。")
+        except UnicodeError:
+            parser.error("请选择 UTF-8 编码的文本文件。")
+        except FileInputError as exc:
+            parser.error(str(exc))
+        except OSError:
+            parser.error("文件操作失败，请检查文件是否存在、被占用，或目录是否可写。")
+        return
 
     if args.command == "models":
         router = HybridRouter(settings)
@@ -104,8 +127,16 @@ def main() -> None:
         print(f"\n合计：输入 {total_in} / 输出 {total_out} tokens，估算费用 {total_cost:.6f} USD")
         return
 
+    if args.command == "run":
+        try:
+            file_context = read_files(args.file, settings.max_file_bytes)
+        except FileInputError as exc:
+            parser.error(str(exc))
+
     graph = build_graph(settings)
     config = {"configurable": {"thread_id": args.thread_id}}
+    if args.command in {"run", "resume"} and graph.get_state(config).values.get("edit"):
+        parser.error("此编号用于文件审批。请使用 hybrid-agent review 编号，或另选新线程。")
 
     if args.command == "run":
         if graph.get_state(config).values:
@@ -115,6 +146,7 @@ def main() -> None:
             {
                 "thread_id": args.thread_id,
                 "task": args.task,
+                "file_context": file_context,
                 "profile": args.profile,
                 "forced_tier": args.tier,
                 "forced_model": args.model,

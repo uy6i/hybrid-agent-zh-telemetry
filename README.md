@@ -4,6 +4,19 @@ A reusable AI Agent Skill for LangGraph & CrewAI.
 
 用简体中文分析和审查任务，按难度选择模型，遇到质量问题时升档，并在人工审批前展示用量、费用和剩余上下文。审批后可以继续、修订或终止，SQLite 保存进度，JSONL 记录执行过程。
 
+## 读文件或审批修改
+
+按 [安装步骤](references/run.md) 准备环境后，在 scripts/workflow 下运行以下示例。
+
+~~~powershell
+hybrid-agent run --file ./workspace/sample.md --task "总结这一章，列出人物关系"
+hybrid-agent edit
+~~~
+
+第一条命令只读文件。第二条打开中文审批向导，Windows 用户也可以双击 [审批修改.cmd](scripts/workflow/审批修改.cmd)。选择文件后可做免费本地替换，显式启用 hybrid 后可选 AI 润色。先看差异，再决定保存、修订、取消或稍后处理。保存时自动备份，撤销前再次预览。
+
+[查看支持的格式、安全限制与撤销步骤](references/files.md)
+
 ## 先试一下
 
 只想看仪表盘？在仓库根目录运行 `python demo.py`，只需 Python 标准库。第二轮模拟修订会显示加价预警。

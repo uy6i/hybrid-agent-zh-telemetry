@@ -22,7 +22,7 @@
 2. 执行前检查 MAX_GRAPH_STEPS（16）和 MAX_COST_USD（0.30）。预算检查不能限制已发出请求的最终费用。真实 [Crew](../scripts/workflow/src/hybrid_agent/crews/execution_crew.py) 顺序执行分析、复审，禁用 Agent 层任务重试。CREW_TIMEOUT_SECONDS 默认 90 秒，线程等待超时不保证底层网络请求已经取消。
 3. 复审输出 summary、key_findings、recommended_actions、confidence、risks。实际 used_tier、used_model_key、used_model 由程序覆盖。成功调用先记账，再检查置信度是否达到 CONFIDENCE_THRESHOLD（0.75）以及行动建议是否非空。
 4. 抛出异常和门禁失败各计一次失败，不能双计。MAX_STEP_RETRIES 默认 2，零表示不再重试。重试时 T1 → T2 → T3，重新执行上下文守卫。已处于 T3 时剩余预算内可同档重试。识别到 401 或无效令牌时直接熔断，不走升档。用户要求遇错停止时也停止外部批量任务。
-5. 通过门禁且 REQUIRE_HUMAN_APPROVAL 为真时中断并保留 SQLite 检查点。approve 结束，revise 将反馈送回执行链并保留累计值，reject 终止。关闭审批时通过门禁后直接完成。每次修订可能额外计费。
+5. 通过门禁且 REQUIRE_HUMAN_APPROVAL 为真时中断并保留 SQLite 检查点。approve 结束，revise 将反馈送回执行链并保留累计值，reject 终止。普通任务关闭审批后通过门禁即可完成。文件编辑始终要求独立确认，图的完成状态只表示稿件获批，写盘结果以 file_save 审计事件为准。每次修订可能额外计费。
 
 ## 统计与诊断
 

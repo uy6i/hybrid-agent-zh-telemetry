@@ -228,3 +228,8 @@ __marimo__/
 *.jsonl
 .env
 .env.*
+
+# Only publish the bundled example, not user documents
+/scripts/workflow/workspace/*
+!/scripts/workflow/workspace/sample.md
+*.bak
