@@ -1,4 +1,8 @@
-# 运行与验收
+# 完整工作流安装与验收
+
+只想本地体验？从根目录运行 `python start.py`，不必完成下列步骤。这个入口使用 .venv-mock 和 data/local.sqlite、data/local.jsonl，与完整环境的默认审批记录分开。请用创建审批时的同一入口继续处理。
+
+## 安装完整环境
 
 在独立目录使用 Python 3.11 或 3.12。以下是 PowerShell 示例，从仓库根目录开始。离线指安装依赖后无需请求模型服务。已有同名 Python 包时请使用新虚拟环境。
 
@@ -13,6 +17,21 @@ hybrid-agent models
 python run_demo.py
 python -m unittest discover -s tests -v
 ```
+
+macOS / Linux 使用以下命令，从仓库根目录开始。
+
+~~~bash
+cd scripts/workflow
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+export EXECUTION_MODE=mock
+hybrid-agent models
+python run_demo.py
+python -m unittest discover -s tests -v
+~~~
+
+以后使用时，在 scripts/workflow 目录重新激活 .venv 即可。PowerShell 如果限制运行激活脚本，可以直接使用 .\.venv\Scripts\python.exe 和 .\.venv\Scripts\hybrid-agent.exe 代替相应命令，无须修改系统安全策略。
 
 默认配置下，演示中 T1、T2 模拟失败，T3 成功。审批前和完成后均为 560 tokens，审计有 16 条事件。若仅需单独演示仪表盘，在仓库根目录运行第一行即可。
 
@@ -38,5 +57,7 @@ hybrid-agent audit --thread-id $tid
 1. 核实 models.yaml 中的模型名、供应商、单价、窗口和 enabled。使用对应的 OPENAI_API_KEY、ANTHROPIC_API_KEY 或 GEMINI_API_KEY 及可选的同前缀 BASE_URL。通过本机环境或当前工作目录的私有 .env 配置。不要把实际值粘贴到对话、仓库或截图中。
 2. 仅在明确要调用真实服务时，在 PowerShell 设置 `$env:EXECUTION_MODE = "hybrid"`。模板只在显式启用 hybrid 后加载当前目录的 .env。若设置了 PYTHON_DOTENV_DISABLED=1，则不会加载。先用 `hybrid-agent models` 检查配置。真实请求会产生费用。
 3. 单档验收时设置 `$env:MAX_STEP_RETRIES = "0"`，用新的线程执行 `hybrid-agent run --tier T2 --model opus --task "简述一条节水建议"`。查看实际模型和审批状态，按用户决定恢复。鉴权失败停止，不再测试其他档。结束后切回 mock，或关闭当前终端。
+
+macOS / Linux 用 export EXECUTION_MODE=hybrid 切换模式，用 export MAX_STEP_RETRIES=0 限制重试。如需只读分析或审批，请在当前终端运行 hybrid-agent run 或 hybrid-agent edit，不要改用体验版入口。
 
 默认运行数据在工作目录的 data 下。可通过 LANGGRAPH_CHECKPOINT_DB 和 AUDIT_LOG_PATH 指定独立路径。不要提交这些文件。

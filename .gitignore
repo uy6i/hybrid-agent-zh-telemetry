@@ -233,3 +233,6 @@ __marimo__/
 /scripts/workflow/workspace/*
 !/scripts/workflow/workspace/sample.md
 *.bak
+
+# Local quick-start environment
+/.venv-mock/

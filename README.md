@@ -1,62 +1,120 @@
-# hybrid-agent-zh-telemetry
+# 中文 AI 工作流助手 · hybrid-agent-zh-telemetry
 
-A reusable AI Agent Skill for LangGraph & CrewAI.
+把一章小说交给 AI 润色，**先看它改了哪几句，再决定是否保存**。保存前自动备份，之后还能撤销。运行时可以看到用了多少 Token、预计花多少钱、上下文还剩多少。
 
-用简体中文分析和审查任务，按难度选择模型，遇到质量问题时升档，并在人工审批前展示用量、费用和剩余上下文。审批后可以继续、修订或终止，SQLite 保存进度，JSONL 记录执行过程。
+**第一次用？** 有能操作电脑的 AI，就复制下面这段话。想自己试，直接[下载 ZIP](https://github.com/uy6i/hybrid-agent-zh-telemetry/archive/refs/heads/main.zip)，解压后在 Windows 双击 `双击开始.cmd`。首次体验不需要 API 密钥。
 
-## 读文件或审批修改
+## 1 · 复制给 AI，让它帮你安装
 
-按 [安装步骤](references/run.md) 准备环境后，在 scripts/workflow 下运行以下示例。
-
-~~~powershell
-hybrid-agent run --file ./workspace/sample.md --task "总结这一章，列出人物关系"
-hybrid-agent edit
-~~~
-
-第一条命令只读文件。第二条打开中文审批向导，Windows 用户也可以双击 [审批修改.cmd](scripts/workflow/审批修改.cmd)。选择文件后可做免费本地替换，显式启用 hybrid 后可选 AI 润色。先看差异，再决定保存、修订、取消或稍后处理。保存时自动备份，撤销前再次预览。
-
-[查看支持的格式、安全限制与撤销步骤](references/files.md)
-
-## 先试一下
-
-只想看仪表盘？在仓库根目录运行 `python demo.py`，只需 Python 标准库。第二轮模拟修订会显示加价预警。
+把下面整个方框发给 AI，仓库链接已经写在里面。
 
 ```text
-【用量仪表盘】
-输出语言：简体中文
-当前模型：T1:demo (local/mock)
-本次消耗：输入 3,000 / 输出 600 / 合计 3,600 tokens，估算费用 0.000000 USD（模拟用量）
-累计消耗：输入 3,320 / 输出 840 / 合计 4,160 tokens，估算费用 0.000000 USD
-上下文窗口：总容量 8,192 / 本次已用约 3,600（43.95%） / 剩余可用约 4,592 tokens
-距加价悬崖（4,096）：还剩约 496 tokens，已接近阈值
+请在我的电脑上安装并验证这个中文工作流 Skill：
+https://github.com/uy6i/hybrid-agent-zh-telemetry
+
+先确认你能操作我的电脑。若只能浏览网页或只能操作云端沙箱，请说明限制，按我的系统教我手动安装，不要声称已经装到本机。
+
+1. 阅读 README.md 和 SKILL.md，检查启动脚本。下载完整仓库，保留目录结构。使用稳定、可写的目录，文件夹命名为 hybrid-agent-zh-telemetry。已有同名目录时保留我的文件和历史记录，不要覆盖。
+2. 如果你支持本地 Skills，请按自己平台的官方方式注册这个目录，确保 SKILL.md 在技能目录的第一层。不支持时，把它作为独立应用安装，并告诉我区别。
+3. 检查 Python 3.11 或 3.12。缺少时先告诉我如何安装，获得许可后再安装系统软件。进入仓库根目录，用合适的 Python 运行 start.py --check。只做本地模拟，不读取 .env，不使用密钥，不调用付费模型，不修改我的文档。
+4. 等看到“自检通过”再报告结果。分别说明 Skill 是否被识别、程序是否跑通、安装在哪个本机目录，以及我下次怎样打开。若还需重启客户端，请告诉我重启后怎么验证。最后教我用 sample.md 预览一次改名并取消，不要代我保存。
 ```
 
-要跑完整流程，在独立 Python 3.11 或 3.12 虚拟环境中执行以下命令。演示固定使用模拟数据，不需要 API 密钥。
+能打开 GitHub 链接的 AI 不一定有权限安装程序。**只会聊天的 AI 可以指导你操作；能访问本机文件和终端的 AI 才能代装。** 如果 AI 只在云端运行，安装的程序也只在那台云端电脑上。
+
+## 2 · 不用 AI，自己安装
+
+准备一台能联网的电脑，推荐 [Python 3.12](https://www.python.org/downloads/)。首次运行会下载依赖，在当前文件夹创建独立环境 `.venv-mock`。之后可离线体验，程序不会自动调用付费模型。
+
+### Windows
+
+1. [下载完整 ZIP](https://github.com/uy6i/hybrid-agent-zh-telemetry/archive/refs/heads/main.zip)，右键选择 **全部解压**。请放在自己能写入、以后也容易找到的位置。
+2. 打开解压后的文件夹，找到和 `README.md` 放在一起的 **双击开始.cmd**，双击它。若提示找不到 Python，先安装 Python 3.12，安装时勾选 **Add Python to PATH**，再重新打开。
+3. 等待屏幕出现 **自检通过**。输入 `1` 看演示，输入 `2` 打开文件向导。以后仍然双击这一个文件。
+
+### macOS / Linux
+
+解压后在包含 `start.py` 的文件夹打开终端，执行下面的命令。首次使用请确认 `python3 --version` 至少是 3.11。
+
+```bash
+python3 start.py
+```
+
+想检查是否装好但不打开菜单，运行 `python3 start.py --check`。Windows 上可用 `python start.py --check`。
+
+## 3 · 第一次动手，给故事主角改名
+
+先用仓库自带的 [sample.md](scripts/workflow/workspace/sample.md) 练习，不需要拿自己的文档试。
+
+1. 启动菜单选 **2 打开文件修改与撤销向导**，接着选 **1 修改文件**，选择 `sample.md`。
+2. 原文输入 `林舟`，回车。新文字输入 `林川`，再回车。所有匹配处都会显示在预览里。
+
+```diff
+-午后的雨刚停，林舟推开图书馆的玻璃门。
++午后的雨刚停，林川推开图书馆的玻璃门。
+```
+
+3. 第一次建议选 **3 取消修改**，确认原文件没变。想练习保存，可以再试一次，选 **1 保存并备份**。
+
+| 想做什么 | 怎么操作 |
+|---|---|
+| 再改一版 | 在预览页选 **2 重新修改**，针对原稿重新输入要求 |
+| 还没决定 | 在预览页直接回车，下次进入文件向导选 **2 继续审批** |
+| 撤销已保存的修改 | 进入文件向导选 **3 撤销保存**，选记录，看完反向差异再确认 |
+| 换成自己的文章 | 把 UTF-8 编码的文本副本放进 `scripts/workflow/workspace`，重新打开文件向导 |
+
+文件在预览后又被改过时，程序会停止覆盖。备份和待审记录保存在本机，换电脑或升级前请保留 `scripts/workflow/data` 和自己的工作文件。
+
+## 4 · 我装好的是哪一种？
+
+| 入口 | 可以做什么 | 是否需要密钥 |
+|---|---|---|
+| `start.py` 或双击开始 | 本地文字替换、预览、备份、撤销，模拟多模型审批和用量面板 | 不需要 |
+| [SKILL.md](SKILL.md) | 让支持 Skills 的 AI 按这套步骤处理任务，需在对应客户端注册 | 取决于你使用的 AI 客户端 |
+| [完整工作流](references/run.md) | 启用真实模型分析、润色、审查和自动升档 | 真实调用需要服务凭据，可能收费 |
+
+**本地体验版可以真的替换文字。自由润色、总结和审稿需要模型。** 演示里的 560 tokens 是模拟值。安装 Skill 不会自动获取聊天软件的订阅或 API 额度。
+
+### 怎么让 Codex 识别？
+
+按 [Codex 官方技能目录说明](https://learn.chatgpt.com/docs/build-skills)，将完整文件夹放到个人技能目录，最终结构如下。Windows 上的个人主目录可以在资源管理器地址栏输入 `%USERPROFILE%` 打开。
+
+```text
+主目录/.agents/skills/hybrid-agent-zh-telemetry/
+├── SKILL.md
+├── start.py
+├── references/
+└── scripts/
+```
+
+如果解压出来的文件夹带有 `-main`，把它改名为 `hybrid-agent-zh-telemetry`。确保没有多套一层同名文件夹。打开新对话，输入下面这句话；若没有识别到，重启客户端再试。
+
+```text
+请使用 $hybrid-agent-zh-telemetry，告诉我你找到的 SKILL.md 路径，
+然后用模拟模式演示审批和用量面板，不调用真实模型。
+```
+
+### 我想用真实 AI 读文件和润色
+
+按[完整安装与模型配置](references/run.md)准备单独的完整环境。核实服务商提供的模型名、价格、接口地址和权限，示例配置需要按实际情况调整。完成后在该环境的 `scripts/workflow` 目录运行以下命令。
 
 ```shell
-cd scripts/workflow
-python -m pip install -e .
-python run_demo.py
-python -m unittest discover -s tests -v
+hybrid-agent run --file ./workspace/sample.md --task "总结这一章，列出人物关系"
+hybrid-agent edit
 ```
 
-## 工作流
+第一行只读分析，第二行打开审批向导。真实模式下选 AI 修改会把文件内容发给模型，**发送发生在预览之前，保存仍需你批准**。不要上传密钥、私密文件、检查点或审计记录。只读支持多文件及可选的 PDF、Word 文字提取，编辑限已有的 TXT、MD、PY、JSON、CSV 文件。[格式、限制与撤销说明](references/files.md)
 
-```mermaid
-flowchart TD
-  A[校验任务] --> B[双线模型路由] --> C[上下文检查]
-  C --> D[分析员与审查员] --> E{质量门禁}
-  E -->|未通过且可重试| F[选择下一档] --> C
-  E -->|通过| G{人工审批}
-  G -->|修订| C
-  G -->|通过或免审| H[中文结果与用量面板]
-  G -->|拒绝| J[终止或安全降级]
-  D -->|鉴权或预算异常| J
-  E -->|重试耗尽| J
-```
+## 常见问题
 
-- **作为 Skill**，将整个仓库放到工具的 Skills 目录下，保留目录名 hybrid-agent-zh-telemetry。可请求“使用 $hybrid-agent-zh-telemetry，为小说审稿节点接入审批、升档和用量统计，先用 mock 验收”。
-- **作为 Python 模板**，查看 [运行步骤](references/run.md)、[模型池](scripts/workflow/models.yaml) 与 [工作流说明](references/workflow.md)。示例模型和定价需要按自己的服务配置。
-- **只接入统计**，复制 [独立模块](scripts/telemetry.py)，按 [SKILL.md](SKILL.md) 的三步示例接入。中文由提示词引导，费用和窗口余量为估算。
+- **点了没反应？** 确认已经完整解压。在 Windows 文件夹地址栏输入 `cmd` 并回车，再输入 `python start.py --check`，就能看到具体提示。
+- **第一次下载失败？** 检查网络、磁盘空间和目录写入权限，再运行同一入口。Linux 若提示缺少 venv，请先安装与 Python 版本匹配的 venv 组件。
+- **为什么演示出现两次失败？** 演示故意让 T1、T2 失败，展示自动切换到 T3。看到“流程结束”和“已完成”就说明演示成功。
+- **为什么没有 AI 修改按钮？** 双击开始固定为免费本地体验。请按完整配置说明，在启用 hybrid 的同一个终端运行 `hybrid-agent edit`。
+- **怎么更新？** 先下载新版到新目录并自检。旧目录里的工作文件、备份和本地配置先保留。虚拟环境不要跨目录搬移。
 
-真实调用需要显式启用 hybrid。请勿公开密钥、私有任务、SQLite 数据库或审计日志。
+## 给开发者
+
+[工作流与路由规则](references/workflow.md) · [模型池配置](scripts/workflow/models.yaml) · [独立 Token 统计模块](scripts/telemetry.py) · [MIT 许可证](LICENSE)
+
+只想看仪表盘时，在根目录运行 `python demo.py`，只需要 Python 标准库。正式工作流由 LangGraph 管理路由、状态和审批，CrewAI 执行分析与复核。Token、上下文余量和费用仅作估算，以服务商账单为准。
