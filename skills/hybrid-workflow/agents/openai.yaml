@@ -1,4 +1,4 @@
 interface:
   display_name: "Hybrid 工作流总控"
-  short_description: "在本机 Hybrid 工作台统筹分工、全局一致性检查、上下文交接与双报告交付"
-  default_prompt: "使用 $hybrid-workflow 在右侧打开工作台，免费模拟一次校园开放日接待方案的分工、审查和汇总。"
+  short_description: "在 Codex 中通过 Hybrid MCP 统筹分工、跟进自主研究并交接任务"
+  default_prompt: "使用 $hybrid-workflow 按我的目标和授权协调 Hybrid 任务，若已指定研究负责人，让它自主推进。"
