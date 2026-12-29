@@ -14,6 +14,62 @@ def check(ok, msg="此操作已过期，请重新打开对话。"):
         raise FileInputError(msg)
 
 
+def reader_preview(turn):
+    """Keep the display index small. Original text stays in the checkpoint."""
+    if turn.get("edit") or turn.get("canvas"):
+        return turn
+    for name in ("task", "reply", "unverified", "partial"):
+        value = turn.get(name, "")
+        if len(value) > 480:
+            turn[name+"_length"] = len(value)
+            turn[name] = value[-480:] if name == "partial" else value[:480]
+    return turn
+
+
+def text_page(text, page, limit=3400):
+    """Split at paragraph or line boundaries without removing any characters."""
+    check(page >= 0, "页码无效。")
+    offsets = [0]
+    while len(text)-offsets[-1] > limit:
+        end = offsets[-1]+limit
+        start = end-limit//2
+        split = text.rfind("\n\n", start, end)
+        if split < 0:
+            split = text.rfind("\n", start, end)
+        offsets.append(split+1 if split >= 0 else end)
+    check(page < len(offsets), "正文已更新，请重新选页。")
+    start = offsets[page]
+    end = offsets[page+1] if page+1 < len(offsets) else len(text)
+    return dict(text=text[start:end], page=page, count=len(offsets), length=len(text))
+
+
+def read_text(desk, form):
+    """Only serve text already visible in the requested room and version."""
+    from . import flows, monitor
+    tid, room = form.get("tid", ""), form.get("room", "")
+    field = form.get("field")
+    check(form.get("source") == "web" and field in ("task", "reply", "item", "unverified"))
+    check(desk.db.execute("SELECT 1 FROM web_turns WHERE room=? AND tid=?", (room,tid)).fetchone())
+    if desk.flows_id(tid):
+        run = desk.flows.get(tid)
+        check(str(run["version"]) == form.get("version"), "流程已更新，请重试。")
+        if field == "item":
+            row = next((r for r in monitor.trace(run)["rows"] if str(r["seq"]) == form.get("seq")), None)
+            check(row is not None, "找不到这条执行记录。")
+            text = row.get("text", "")
+        else:
+            check(field in ("task","reply"))
+            text = run["goal"] if field == "task" else flows.report(run)
+    else:
+        check(field != "item")
+        turn = desk.detail(room, single=tid)[0]
+        check(str(turn["version"] or "") == form.get("version", ""), "对话已更新，请重试。")
+        text = turn.get(field, "")
+    if form.get("whole") == "1":
+        return dict(text=text)
+    return text_page(text, int(form.get("page",0)))
+
+
 def setup(db):
     db.executescript("""
         CREATE TABLE IF NOT EXISTS web_forks(
@@ -152,7 +208,8 @@ def handle(desk, form, answer, safe):
                                                "tokens_in", "tokens_out", "latency_ms", "est_cost_usd")})
         return {"events": events}
     if op == "partial":
-        return dict(text=safe(desk.partials.get(tid, "")))
+        text=safe(desk.partials.get(tid, ""))
+        return dict(text=text[-3400:] if form.get("view")=="reading" else text)
     if op == "stop":
         check(tid in desk.stops and room in desk.running, "任务已结束或正在保存，无法停止。")
         desk.stops[tid].set()

@@ -57,7 +57,7 @@ class ContextLimits(unittest.TestCase):
         events = AuditLogger(self.settings.audit_log_path).read_thread("test")
         guards = [e for e in events if e["node"] == "context_guard"]
         self.assertEqual([(e["model"], e["status"], e["details"]["input_token_budget"])
-                          for e in guards], [("luna", "pass", 1050000), ("opus", "pass", 1000000)])
+                          for e in guards], [("sol", "pass", 1050000), ("opus", "pass", 1000000)])
         self.assertGreater(state["effective_tokens_est"], 200000)
         self.assertEqual(state["status"], "completed")
 
@@ -65,7 +65,7 @@ class ContextLimits(unittest.TestCase):
         state = self.invoke(file_context="雨" * 180000, simulate_fail_tiers=["T1"],
                             edit={"mode": "hybrid","path":"example.md"})
         events = AuditLogger(self.settings.audit_log_path).read_thread("test")
-        self.assertEqual([e["model"] for e in events if e["node"] == "execute_crew"], ["luna","opus"])
+        self.assertEqual([e["model"] for e in events if e["node"] == "execute_crew"], ["sol","opus"])
         self.assertEqual(state["context_guard_action"], "pass")
         self.assertIn("雨" * 180000,state["effective_task"])
 

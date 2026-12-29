@@ -5,11 +5,10 @@ const Panels=(()=>{
  const nodeNames={intake_validate:'接收任务',plan_route:'选择模型',context_guard:'检查上下文',execute_crew:'模型执行',
   quality_gate:'质量检查',human_approval:'人工审批',auto_escalate:'自动升档',finalize:'完成任务',fallback_degrade:'结束任务',
   file_save:'写入文件',file_create:'创建文件',file_rollback:'恢复文件',write_permission:'检查权限',cancel:'停止生成'};
- const states={ok:'完成',pass:'通过',resumed:'已处理',awaiting_human:'待审批',fallback:'已回退',escalated:'已升档',
+ const states={ok:'完成',pass:'审查完成',resumed:'已处理',awaiting_human:'待审批',fallback:'已回退',escalated:'已升档',
   compressed:'已压缩',blocked:'已阻止',saved:'已保存',approved:'已批准',automatic:'自动',created:'已创建',completed:'已完成',
   error:'出错',fail:'未通过',rejected:'已取消',degraded:'未完成',warn:'预警',restored:'已恢复',stopped:'已停止',circuit_breaker:'已达上限'};
- let tab='trace',target='',request=0,folder='',preview='',canvasDoc,canvasTimer,editor,dirty=false,drawn='',first=true;
- const current=()=>turns.find(t=>t.id===target)||turns.at(-1);
+ let tab='trace',request=0,folder='',preview='',canvasDoc,canvasTimer,editor,dirty=false,drawn='',first=true;
  const active=kind=>!desk.hidden&&tab===kind;
  const sub=(s)=>el('div','panelSub',s),head=(title,side)=>{const row=el('div','panelHeading');row.append(el('strong','grow',title));if(side)row.append(side);return row};
  const stamp=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
@@ -28,7 +27,8 @@ const Panels=(()=>{
   if(active('canvas')&&!saveDraft())return;
   closeSide();closePopup();if(dialog.open)dialog.close();
   const bottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<95;
-  tab=kind;target=tid;desk.hidden=false;layout();request++;drawn='';
+  if(kind==='trace'&&tid&&Team.current()?.id!==tid)Team.select(tid);
+  tab=kind;desk.hidden=false;layout();request++;drawn='';
   for(const b of $('deskTabs').children)b.setAttribute('aria-selected',String(b.dataset.view===tab));
   RouteMap.release(box);box.className='view-'+kind;box.replaceChildren();box.scrollTop=0;
   if(kind==='trace')trace();
@@ -47,13 +47,13 @@ const Panels=(()=>{
  }
  function ready(){
   const layout=Studio.get('layout','auto');
-  if(!narrow.matches&&layout!=='closed'&&(layout==='open'||room))open('trace');
+  if(!room&&!narrow.matches&&layout==='open')open('trace');
   else if(layout==='auto'&&!room)first=true
  }
  function syncNotes(key){if(key==='canvas'&&!dirty)canvasDoc=null;if(key==='plan'&&active('plan')&&!box.contains(document.activeElement))plan()}
  function changed(){
   RouteMap.changed();RouteMap.release(box);
-  target='';drawn='';
+  drawn='';
   if(active('trace')){request++;box.replaceChildren();if(!room)trace()}
  }
  function refresh(){
@@ -66,13 +66,19 @@ const Panels=(()=>{
    }
   }
   if(active('trace'))trace();
-  if(first&&room&&!narrow.matches&&Studio.get('layout','auto')==='auto'&&desk.hidden)open('trace');
+  if(first&&room&&!Reader.active&&!narrow.matches&&Studio.get('layout','auto')!=='closed'&&desk.hidden)open('trace');
   first=false
  }
  function expand(){root.classList.toggle('wideDesk');$('wideDesk').title=root.classList.contains('wideDesk')?'返回分栏':'切换全屏工作区'}
  toggle.onclick=()=>desk.hidden?open():close();
  $('wideDesk').onclick=expand;$('hideDesk').onclick=close;$('panelShade').onclick=close;
- narrow.onchange=layout;
+ narrow.onchange=()=>{
+  // Switch the selected workflow to the inline phone view when the pane docks.
+  if(narrow.matches&&active('trace')&&Team.current()?.engine==='flow'&&!box.querySelector('.inReplay')){
+   desk.hidden=true;request++;drawn='';RouteMap.release(box)
+  }
+  layout()
+ };
  const split=$('split');
  const resize=x=>{desk.style.setProperty('--panel',Math.max(294,Math.min(innerWidth*.56,x))+'px');trackScroll()};
  split.onpointerdown=e=>{split.setPointerCapture(e.pointerId);root.classList.add('splitting')};
@@ -80,7 +86,8 @@ const Panels=(()=>{
  split.onlostpointercapture=()=>root.classList.remove('splitting');
  split.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key))resize(desk.offsetWidth+(e.key==='ArrowLeft'?24:-24))};
  function trace(){
-  const t=current(),id=++request;
+  const t=Team.current(),id=++request;
+  if(t?.index_only)return;
   if(!t){
    const empty=el('div','startPanel');empty.append(icon('route'),el('strong','','等待新任务'),sub('下一轮会在这里显示模型选择、执行和审批记录。'),button('查看任务中心','activity',()=>Studio.activity(),'outline'));
    box.replaceChildren(empty);return
@@ -92,7 +99,7 @@ const Panels=(()=>{
    drawn=signature;
    const pick=el('select','turnSelect');pick.setAttribute('aria-label','选择运行轮次');
    turns.forEach((v,i)=>{const o=el('option','','第 '+(i+1)+' 轮 · '+v.task.slice(0,40));o.value=v.id;pick.append(o)});
-   pick.value=t.id;pick.onchange=()=>{target=pick.value;trace()};
+   pick.value=t.id;pick.onchange=()=>{Team.select(pick.value);if(Reader.classic)trace()};
    Flow.sidebar(box,t,()=>id===request&&active('trace'),pick).catch(error);return
   }
   RouteMap.release(box);
@@ -102,7 +109,7 @@ const Panels=(()=>{
    const list=el('div','timeline'),wrap=el('div','flow'),pick=el('select','turnSelect');
    pick.setAttribute('aria-label','选择运行轮次');
    turns.forEach((turn,n)=>{const o=el('option','','第 '+(n+1)+' 轮 · '+(turn.task||'').slice(0,42));o.value=turn.id;pick.append(o)});
-   pick.value=t.id;pick.onchange=()=>{target=pick.value;trace()};
+   pick.value=t.id;pick.onchange=()=>{Team.select(pick.value);if(Reader.classic)trace()};
    const status=el('span','stage '+t.status,t.stopping?'停止中':label(t));
    const row=el('div','flowTop');row.append(pick,status);wrap.append(row);
    const modelLabel=t.canvas?'本地文件编辑':t.engine==='codex'?'Codex CLI':t.progress||[t.tier,t.model||'正在分配模型'].filter(Boolean).join(' · ');
@@ -119,6 +126,7 @@ const Panels=(()=>{
     line.append(dot,desc,el('time','',time));list.append(line)
    };
    for(const e of events){
+    if(t.followup&&e.status==='awaiting_human')continue;
     const wait=e.status==='awaiting_human'&&e===events.at(-1)&&t.status==='pending';
     const err=['error','fail','degraded','blocked','circuit_breaker'].includes(e.status);
     const parts=[states[e.status]||e.status];
@@ -133,7 +141,7 @@ const Panels=(()=>{
    if(!list.children.length)list.append(sub('本轮没有可读取的运行记录'));
    wrap.append(list);
    if(t.diff)wrap.append(button('审阅文件差异','diff',()=>review(t),'linkRow'));
-   if(t.status==='pending'&&!t.diff)wrap.append(button('前往审批','check',()=>{focusChat();Studio.jump(t.id,true)},'linkRow'));
+  if(t.status==='pending'&&t.edit&&!t.diff)wrap.append(button('前往审批','check',()=>{focusChat();Studio.jump(t.id,true)},'linkRow'));
    if(t.status==='running'&&t.stoppable)wrap.append(button('停止生成','stop',()=>Studio.stop(t),'linkRow'));
    const stats=el('div','flowStats');
    stats.append(head('本轮用量',button('统计','chart',showStats)));
@@ -214,7 +222,9 @@ const Panels=(()=>{
  async function changes(){
   const id=++request,wrap=el('div','changeList');
   box.replaceChildren(head('当前对话的改动',button('文件','folder',()=>showFolder(folder))),wrap);
-  const edits=turns.filter(t=>t.edit);
+  const records=Reader.active?(await api('detail')).turns:turns;
+  if(id!==request)return;
+  const edits=records.filter(t=>t.edit);
   for(const t of [...edits].reverse()){
    const item=el('div','editItem');
    item.append(head(t.edit),sub(label(t)+' · '+(t.saved||'等待确认')));

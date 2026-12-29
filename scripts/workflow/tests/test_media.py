@@ -142,7 +142,7 @@ class MediaTests(unittest.TestCase):
         from hybrid_agent.router import HybridRouter
         from hybrid_agent.vision import analyze
         router=HybridRouter(self.settings)
-        resolved=router.pick_model(profile="experiment",tier="T1",forced_model="luna")
+        resolved=router.pick_model(profile="experiment",tier="T1",forced_model="sol")
         with patch("hybrid_agent.vision.httpx.Client") as mock:
             post=mock.return_value.__enter__.return_value.post
             post.return_value.json.return_value={"choices":[{"message":{"content":'{"answer":"蓝色","summary":"色块","confidence":0.9,"recommended_actions":["核对"]}'}}],"usage":{"prompt_tokens":130,"completion_tokens":50}}

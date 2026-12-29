@@ -1,6 +1,9 @@
 'use strict';
 const $=id=>document.getElementById(id), root=document.body, dialog=$('dialog'), body=$('body');
 const paths={
+ pair:'M3 4h18v16H3zM12 4v16',
+ columns:'M3 4h18v16H3zM9 4v16M15 4v16',
+ left:'m15 6-6 6 6 6',right:'m9 6 6 6-6 6',
  activity:'M2 12h5l3-8 4 16 3-8h5',
  command:'M9 9H6a3 3 0 1 1 3-3v12a3 3 0 1 1-3-3h12a3 3 0 1 1-3 3V6a3 3 0 1 1 3 3Z',
  panel:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM15 4v16',
@@ -108,7 +111,7 @@ function drawHistory(){
 let listVersion=0;
 async function refresh(){
  const version=++listVersion, data=await api('list');if(version!==listVersion)return;
- ({rooms,models,limit}=data);usePrefs(data);Studio.onList(data);drawHistory();
+ ({rooms,models,limit}=data);for(const row of rooms)if(row.followup)row.status='done';modelProfiles=data.model_profiles||{};usePrefs(data);Studio.onList(data);drawHistory();
  readOnly=data.project_readonly;
  if(!data.full)grant='';
  if(readOnly&&edit){edit='';creating=false;$('input').value=''}
@@ -140,7 +143,21 @@ function updateBudget(){
  $('policy').replaceChildren(icon('clock'),document.createTextNode('历史 · '+policies[policy][0]),icon('down'));
  $('policy').title=policies[policy][1]+'，仅引用同一对话、模式和 API 配置的已完成问答';
 }
-function trackScroll(){ $('latest').hidden=!room||feed.scrollHeight-feed.clientHeight-feed.scrollTop<90 }
+let tailVisible=false,feedLayout='';
+function trackScroll(){
+ const layout=[feed.clientWidth,feed.clientHeight,feed.scrollHeight].join('/');
+ // Docking the workbench can reflow a long chat after its initial scroll.
+ // Keep the newest reply in view only for readers already at the bottom.
+ if(room&&tailVisible&&feedLayout!==layout&&Team.current()?.id===turns.at(-1)?.id){
+  feed.scrollTop=feed.scrollHeight
+ }
+ feedLayout=layout;
+ tailVisible=!!room&&feed.scrollHeight-feed.clientHeight-feed.scrollTop<90;
+ $('latest').hidden=!room||tailVisible
+}
+const chatResize=new ResizeObserver(trackScroll);
+chatResize.observe(feed);
+chatResize.observe($('messages'));
 feed.onscroll=trackScroll;
 $('latest').onclick=()=>{feed.scrollTop=feed.scrollHeight};
 function openRoom(id,sent=false){
@@ -155,28 +172,35 @@ function openRoom(id,sent=false){
   policiesByRoom.set(room,policy);
   policy=policiesByRoom.get(id)||'balanced'
  }else if(room!==id)policiesByRoom.delete(room);
- Studio.leaving(id,sent);closeSide();dialog.close();seq++;files=[];edit='';creating=false;room=id;turns=[];busy=false;document.dispatchEvent(new Event('hybrid:navigate'));
+ Reader.leave();Team.leaving(id,sent);Studio.leaving(id,sent);closeSide();dialog.close();seq++;files=[];edit='';creating=false;room=id;turns=[];busy=false;document.dispatchEvent(new Event('hybrid:navigate'));
  displayedVersion='';$('input').value=Studio.draft(id,drafts.get(id));$('latest').hidden=true;$('messages').replaceChildren();root.classList.toggle('chat',!!id);
- history.replaceState(null,'','?project='+encodeURIComponent(project)+(id?'#'+encodeURIComponent(id):''));
+ history.replaceState(null,'','?project='+encodeURIComponent(project)+Team.query(id)+(id?'#'+encodeURIComponent(id):''));
  drawHistory();updateTools();Studio.entered(id);
  if(id)load().catch(error);else $('input').focus()
 }
 let displayedVersion='';
 function messageVersion(result){
  // WebSocket completion can race the initial fetch. Keep selections and open menus on an identical refresh.
- return JSON.stringify([room,readOnly,result.branch?.origin,result.turns.map(t=>[
+ return JSON.stringify([room,Team.focusId(room),Reader.classic,readOnly,result.branch?.origin,result.turns.map(t=>[
   t.id,t.version,t.status,t.followup,t.saved,t.bookmarked,t.stoppable,t.stopping,t.progress,t.partial?.length,
   t.diff?.length,t.reply?.length,t.canvas
  ])])
 }
 async function load(){
  const id=room,n=++seq;if(!id)return;
- const result=await api('detail');if(id!==room||n!==seq)return;
- const wasBusy=busy;
+ const target=Team.focusId(id);
+ let result=await api('detail',Reader.classic?{}:{view:'reading',tid:target});
+ if(id!==room||n!==seq)return;
+ const chosen=result.turns.find(t=>t.id===target)||result.turns.at(-1);
+ if(!Reader.classic&&(chosen?.edit||chosen?.canvas||chosen?.confirm_chain||!chosen&&result.branch?.origin)){
+  result=await api('detail');if(id!==room||n!==seq)return
+ }
+ const wasBusy=busy,firstRender=!displayedVersion;
  const version=messageVersion(result);
  if(version!==displayedVersion||!$('messages').childElementCount){
   displayedVersion=version;turns=result.turns;
   for(const t of turns){
+   if(t.followup&&!t.edit&&!t.confirm_chain)t.status='done';
    if(t.guard?.includes('单次预算')&&t.guard.includes('20%')){
     t.guard='历史记录 · '+t.guard.replace(/，单次预算 [\d,]+ tokens（窗口的 20%）/,'')+'。旧版输入额度已停用。'
    }
@@ -184,7 +208,8 @@ async function load(){
   Studio.branch(result.branch);
   busy=turns.at(-1)?.status==='running';render()
  }else busy=turns.at(-1)?.status==='running';
- updateTools();Studio.loaded()
+ updateTools();Studio.loaded();
+ if(!Reader.active&&firstRender&&Team.focusId(room)&&Team.focusId(room)!==turns.at(-1)?.id)Studio.jump(Team.focusId(room));
  if(wasBusy&&!busy&&!dialog.open&&document.activeElement===document.body&&!matchMedia('(pointer:coarse)').matches&&!$('input').disabled)$('input').focus({preventScroll:true})
 }
 function needsDecision(){
@@ -221,6 +246,7 @@ function drawAttachments(){
 function updateTools(){
  $('modelname').textContent=model?models[mode]?.find(x=>x.key===model)?.model.split('/').slice(1).join('/')||model:'自动选择';
  $('modename').textContent=mode==='mock'?'模拟模式':'真实模型';
+ $('mode').title='选择下一次网页发送的模式。已提交任务以流程中的记录为准。';
  root.classList.toggle('live',mode==='hybrid');
  const creative=profile==='creative';
  setTool('profile','选择线路 · '+(creative?'创作写作':'通用分析'),creative?'pen':'sliders');
@@ -230,8 +256,8 @@ function updateTools(){
  $('permissions').disabled=!prefsReady||changingPermission;
  drawAttachments();
  const pending=needsDecision(), followup=turns.at(-1)?.followup;
- $('input').placeholder=busy?'正在处理，结果会保存在当前对话中':pending?'请先处理上方审批':followup?'继续提问，发送时确认上一条回复':edit&&creating?(mode==='mock'?'输入新文件的完整内容':'说明希望 AI 写入新文件的内容'):edit?(mode==='mock'?'输入 原文 => 新文字，Office 也可用位置 => 新值':'描述你希望如何修改这份文件'):'发消息，或添加文件一起讨论';
- $('footnote').textContent=pending?'请先确认、修订或取消上方任务':followup?'发送下一条即确认上一条回复'+(mode==='hybrid'?' · 真实调用可能计费':''):mode==='mock'?'模拟模式仅演示流程，本地替换可实际保存':'真实模式会发送消息、所选历史和附件，可能产生费用';
+ $('input').placeholder=busy?'正在处理，结果会保存在当前对话中':pending?'请先处理上方审批':followup?'继续提问':edit&&creating?(mode==='mock'?'输入新文件的完整内容':'说明希望 AI 写入新文件的内容'):edit?(mode==='mock'?'输入 原文 => 新文字，Office 也可用位置 => 新值':'描述你希望如何修改这份文件'):'发消息，或添加文件一起讨论';
+ $('footnote').textContent=pending?'请先确认、修订或取消上方任务':followup?'可以继续提问'+(mode==='hybrid'?' · 真实调用可能计费':''):mode==='mock'?'模拟模式仅演示流程，本地替换可实际保存':'真实模式会发送消息、所选历史和附件，可能产生费用';
  $('input').disabled=submitting||!!pending;
  $('mic').disabled=busy||!!pending;
  $('add').disabled=busy||pending||!!edit;
@@ -239,12 +265,13 @@ function updateTools(){
  if(edit&&grant)$('footnote').textContent=(mode==='hybrid'?'真实调用可能计费 · ':'')+'提交后将自动'+(creating?'新建文件':'备份并保存');
  $('send').disabled=!!dictation||busy||changingPermission||pending||!$('input').value.trim();
  $('input').rows=Math.min(8,Math.max(1,$('input').value.split('\n').length));
- updateBudget();Studio.tools()
+ updateBudget();Studio.tools();updateEffort();Team.identity()
 }
 function setText(text){cancelVoice();$('input').value=text;updateTools();$('input').focus()}
 function format(container,text){Rich.format(container,text)}
 function render(){
  const msg=$('messages'), y=feed.scrollTop, follow=!msg.children.length||feed.scrollHeight-feed.clientHeight-y<90;
+ if(Reader.render(msg,Team.current())){Studio.rendered();return}
  msg.replaceChildren();Studio.inherited(msg);
  for(const t of turns){
   if(t.files.length||(t.edit&&!t.canvas)){const group=el('div','files');for(const f of t.edit?[t.edit]:t.files)group.append(el('span','file',f));msg.append(group)}
@@ -257,8 +284,16 @@ function render(){
   if(t.edit&&t.diff){reply.append(el('b','',(t.create?'新建预览 · ':'修改预览 · ')+t.edit),Rich.diff(t.diff))}
   else if(t.edit&&t.saved)reply.append(el('p','',t.saved==='trashed'?'新建的文件已移入项目回收站。':t.saved==='created'?(t.automatic?'已自动新建文件。':'已新建文件。'):t.saved==='saved'?(t.automatic?'已自动备份并保存。':'已保存并备份原文。'):t.saved==='restored'?'已恢复原文。':'文件操作被阻止。'));
   else format(reply,t.reply||'上次运行中断，可重新发送这条消息。');
-  const meta=t.canvas?'本地画布 · '+label(t):[t.engine==='codex'?'Codex CLI':t.api,t.mode==='mock'?'模拟':t.mode==='hybrid'?'真实模型':'命令行',t.model,t.tokens.toLocaleString()+' tokens',t.engine==='codex'?'账户用量':(t.mode==='mock'?'模拟 ':'估算 ')+'$'+t.cost.toFixed(6),label(t)].filter(Boolean).join('  ·  ');
-  reply.append(el('div','meta',meta));
+  if(t.unverified){
+   const more=el('details','unverifiedDraft');
+   more.append(el('summary','','查看待核对稿 · 未通过校验'),el('pre','teamOutput',t.unverified));
+   reply.append(more)
+  }
+  const noBill=t.mode==='hybrid'&&!t.tokens&&(t.workflow?.monitor?.blocked||t.status==='failed');
+  const meta=t.canvas?'本地画布 · '+label(t):[t.engine==='codex'?'Codex CLI':t.api,t.mode==='mock'?'模拟':t.mode==='hybrid'?'真实模型':'命令行',t.model,noBill?'用量与费用未返回':t.tokens.toLocaleString()+' tokens',noBill?'':t.engine==='codex'?'账户用量':(t.mode==='mock'?'模拟 ':'估算 ')+'$'+t.cost.toFixed(6),label(t)].filter(Boolean).join('  ·  ');
+  const args=t.model_params||{};
+  const options=[args.effort?'推理 '+args.effort:'',args.output?'输出上限 '+fmt(args.output):''].filter(Boolean);
+  reply.append(el('div','meta',[meta,...options].join(' · ')));
   if(t.meter?.window&&!t.canvas&&t.engine!=='codex'){
    const m=t.meter, info=el('div','windowInfo');
    info.append(meter(m.used,m.window,'最近一次上下文占用'),el('span','','上下文剩余约 '+fmt(Math.max(0,m.window-m.used))+' tokens'));
@@ -278,10 +313,11 @@ function render(){
     try{const data=await api('undo',{tid:t.id,version:t.version});ask('撤销保存',t.edit,'确认恢复',()=>decide(t,'restore'));body.prepend(el('pre','',data.diff))}catch(e){error(e)}
   }));
   reply.append(bar);
-  if(t.status==='pending'){
+  if(t.status==='pending'||t.followup){
    const line=el('div','actions pending');
-   if(!t.edit||(t.diff&&!readOnly))line.append(button(t.create?'确认新建':t.edit?'备份并保存':'通过','check',()=>t.edit?
-     ask('确认写入文件',t.create?'将新建 '+t.edit:'将覆盖 '+t.edit+'，保存前自动备份原文。','确认保存',()=>decide(t,'approve')):decide(t,'approve'),'primary'));
+   if(t.edit&&t.diff&&!readOnly)line.append(button(t.create?'确认新建':'备份并保存','check',()=>
+     ask('确认写入文件',t.create?'将新建 '+t.edit:'将覆盖 '+t.edit+'，保存前自动备份原文。','确认保存',()=>decide(t,'approve')),'primary'));
+   if(!t.edit&&t.source==='schedule'&&t.confirm_chain)line.append(button('允许下一轮引用','clock',()=>decide(t,'approve')));
    if(t.edit&&readOnly)line.append(el('span','','当前只读，可用输入框下方的锁形按钮更改权限。'));
    else if(!t.canvas&&t.engine!=='flow')line.append(button('修订','pen',()=>ask('修订意见',t.engine==='codex'?'将发送修订意见与原任务到 Codex，使用账户额度'+(t.web?'，允许联网搜索':'')+'。':t.mode==='mock'?(t.create?'输入完整的新文件内容':t.edit?'针对原文输入 原文 => 新文字':'将再次运行模拟流程。'):'会再次向模型发起请求，可能产生费用。','提交修订',v=>decide(t,'revise',v),'')));
    line.append(button('取消','close',()=>decide(t,'reject')));reply.append(line)
@@ -329,8 +365,8 @@ async function send(choice='',confirmed=false){
 $('send').onclick=()=>send();$('input').oninput=()=>{updateTools();Studio.typing()};
 $('input').onkeydown=e=>{if(!e.defaultPrevented&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&(prefs.send!=='ctrl'||e.ctrlKey||e.metaKey)){e.preventDefault();send()}};
 $('new').onclick=()=>{filter='';openRoom('')};
-$('fold').onclick=()=>matchMedia('(max-width:980px)').matches?closeSide():root.classList.add('collapsed');
-$('unfold').onclick=()=>{root.classList.remove('collapsed');root.classList.toggle('open',matchMedia('(max-width:980px)').matches)};
+$('fold').onclick=()=>Reader.active||matchMedia('(max-width:980px)').matches?closeSide():root.classList.add('collapsed');
+$('unfold').onclick=()=>{root.classList.remove('collapsed');root.classList.toggle('open',Reader.active||matchMedia('(max-width:980px)').matches)};
 $('shade').onclick=closeSide;
 $('waiting').onclick=()=>{filter=filter==='pending'?'':'pending';drawHistory()};
 $('archives').onclick=()=>{filter=filter==='archive'?'':'archive';drawHistory()};
@@ -352,9 +388,11 @@ $('theme').onclick=()=>savePrefs({...prefs,theme:root.classList.contains('dark')
 function theme(){$('theme').replaceChildren(icon(root.classList.contains('dark')?'sun':'moon'))}
 $('account').onclick=e=>accountMenu(e.currentTarget);
 $('model').onclick=()=>{
- modal('选择模型');option('自动选择','按任务难度选择，允许自动升档','sliders',()=>chooseModel(''),!model);
+ modal('选择模型');
+ if(Studio.params().engine!=='codex')option('推理强度与最大输出',effortSummary(),'sliders',openEffort);
+ option('自动选择','按任务难度选择，允许自动升档','sliders',()=>chooseModel(''),!model);
  for(const m of models[mode]||[]){
-  const b=option(m.model.split('/').slice(1).join('/'),m.tier+' · '+m.key+' · '+(m.available?'窗口 '+m.context_window.toLocaleString()+' tokens':m.enabled?'未配置凭据':'未启用'),m.available?'check':'close',()=>chooseModel(m.key),m.key===model);b.disabled=!m.available
+  const b=option(m.model.split('/').slice(1).join('/'),m.tier+' · '+m.key+' · '+(m.available?'窗口 '+fmt(m.context_window)+(m.max_output_tokens?' · 输出 '+fmt(m.max_output_tokens):'')+(m.effort?' · 推理 '+m.effort:''):m.enabled?'未配置凭据':'未启用'),m.available?'check':'close',()=>chooseModel(m.key),m.key===model);b.disabled=!m.available
  }
  body.append(el('p','',prefs.escalate?'所选模型优先使用，未通过质量检查时可能自动升档。':'已关闭自动升档和重试。'))
 };
@@ -496,7 +534,7 @@ let project=new URLSearchParams(location.search).get('project') || (location.has
 const activeProject=()=>projects.find(p=>p.id===project);
 function switchProject(id){
  if(id===project){dialog.close();closeSide();return}
- const go=()=>{location.assign('?project='+encodeURIComponent(id))};
+ const go=()=>{location.assign('?project='+encodeURIComponent(id)+'&new=1')};
  if(drafts.size||$('input').value.trim()||files.length||edit)ask('切换项目分区','未发送的附件和文件编辑不会转移。普通文字草稿在本标签页按分区保留。','切换分区',go);
  else go()
 }
@@ -647,6 +685,7 @@ async function showStats(){
  wrap.append(el('p','','正在统计…'));
  try{
   const groups=await api('usage');
+  const historyTurns=Reader.active?(await api('detail')).turns:turns;
   wrap.replaceChildren(el('p','',activeProject().name+' · 本分区记录（含归档）'));
   const tabs=el('div','statTabs'),panel=el('section','statPanel');
   wrap.append(tabs,panel);
@@ -656,7 +695,7 @@ async function showStats(){
     for(const b of tabs.children)b.setAttribute('aria-pressed',String(b===tab));
     panel.replaceChildren(breakdown(g),el('small','',id==='codex'?'使用账户额度，美元费用未知':(id==='mock'?'模拟费用（不扣费）':'估算费用')+'　$'+g.cost.toFixed(6)+' USD'));
     if(g.daily)panel.append(el('h4','','近 7 天 · Tokens'),weekly(g.daily));
-    const current=turns.filter(t=>(t.engine==='codex'?'codex':t.mode)===id);
+    const current=historyTurns.filter(t=>(t.engine==='codex'?'codex':t.mode)===id);
     if(current.length){
      const sum=current.reduce((n,t)=>n+t.tokens,0),cost=current.reduce((n,t)=>n+t.cost,0);
      panel.append(el('h4','','当前对话 · '+fmt(sum)+' tokens'),el('small','',id==='codex'?'账户用量':'合计 $'+cost.toFixed(6)+' USD'));
@@ -689,7 +728,7 @@ window.addEventListener('hashchange',()=>{
  let id;try{id=decodeURIComponent(location.hash.slice(1))}catch{return}
  if(id===room||!prefsReady)return;
  if(files.length||edit||submitting||dialog.open||dictation||$('input').value||!rooms.some(r=>r.id===id)&&id){
-  history.replaceState(null,'','?project='+encodeURIComponent(project)+(room?'#'+encodeURIComponent(room):''));
+ history.replaceState(null,'','?project='+encodeURIComponent(project)+Team.query(room)+(room?'#'+encodeURIComponent(room):''));
   toast('当前操作已保留，请从侧栏切换对话');return
  }
  openRoom(id)

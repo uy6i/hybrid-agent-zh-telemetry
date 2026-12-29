@@ -4,21 +4,23 @@ const RouteMap=(()=>{
  const tag=(name,cls)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',name);if(cls)e.setAttribute('class',cls);return e};
  const badges={working:'执行中',queued:'待执行',dispatched:'排队中',dispatched_review:'等待送审',review:'等待送审',
   checking:'审查中',passed:'已通过',attention:'需协调',blocked:'已阻塞',external:'等待复核',
-  paused:'已暂停',pending:'待验收',running:'进行中',cancelled:'已取消',interrupted:'等待恢复',summary:'待汇总',done:'已验收'};
+  paused:'已暂停',pending:'等待续用确认',delivered:'已交付',running:'进行中',cancelled:'已取消',interrupted:'等待恢复',summary:'待汇总',done:'已交付'};
  const lookup=k=>badges[k]||k;
  const sessions=new WeakMap();
  const liveNode=n=>['working','checking'].includes(n.state);
- const friendly=k=>({luna:'Luna',opus:'Opus',opus55:'Opus 5.5',fable:'Fable 5.2',carbon:'Carbon',neon:'Neon',hydrogen:'Hydrogen'})[k]||k||'未配置';
+ const friendly=k=>({sol:'GPT-6.2 Sol',terra:'GPT-6.1 Terra',luna:'Luna',opus:'Opus 5.6',opus55:'Opus 5.5',fable:'Fable 5.2',carbon:'Carbon',neon:'Neon',hydrogen:'Hydrogen'})[k]||k||'未配置';
  function name(n){return n.title||n.task||'任务 '+(n.index+1)}
  function back(n){return n.revision>0&&['queued','dispatched','working'].includes(n.state)}
  function workText(n){
   if(back(n))return n.state==='working'?'修改中':'等待修改';
   if(n.state==='working')return n.deliverable?'汇总中':'执行中';
-  if(n.state==='blocked')return n.history?.some(h=>h.cycle===n.cycle&&h.role==='execute'&&h.revision===n.revision)?'已交稿':'受阻';
+  if(n.state==='blocked')return hasDraft(n)?'已交稿':'受阻';
   if(['passed','checking','attention','review','dispatched_review','external'].includes(n.state))return n.revision?'已修改':'已交稿';
   return lookup(n.state)
  }
+ function hasDraft(n){return n.has_output??n.history?.some(h=>h.cycle===n.cycle&&h.role==='execute'&&h.revision===n.revision)}
  function reviewText(n){
+  if(n.state==='blocked'&&!hasDraft(n))return '尚未执行';
   if(back(n))return '已退回';
   if(n.state==='checking')return n.revision?'复审中':'审查中';
   if(['passed','attention','blocked','external','cancelled'].includes(n.state))return lookup(n.state);
@@ -32,8 +34,8 @@ const RouteMap=(()=>{
   if(r.state==='attention')return '复审未通过或证据不足，请选择节点协调';
   if(r.state==='external')return '等待 '+[...new Set(r.nodes.filter(n=>n.state==='external').map(n=>n.reviewer))].join('、')+' 复核';
   if(r.state==='summary')return '各项审查已完成，等待 Codex 汇总';
-  if(r.state==='pending')return '审查已通过，等待你验收';
-  if(r.state==='done')return '已验收，所有步骤完成';
+  if(r.state==='pending')return '定时任务等待确认是否引用本轮成果';
+  if(['done','delivered'].includes(r.state))return '已交付，可以继续提问';
   if(r.state==='cancelled')return '已取消，保留已有记录';
   if(!r.nodes.length)return '正在拆解总目标、安排分工';
   const current=r.nodes.filter(liveNode);
@@ -61,17 +63,18 @@ const RouteMap=(()=>{
    }
    const live=r.state==='running',forward=live&&n.state==='working'&&!back(n);
    const working=live&&n.state==='working',checking=live&&n.state==='checking',returning=live&&back(n);
-   const execColor=returning?'revise':working?'active':['passed','checking','external','review','attention','dispatched_review'].includes(n.state)?'passed':n.state;
+   const drafted=n.state==='blocked'&&hasDraft(n);
+   const execColor=returning?'revise':working?'active':drafted||['passed','checking','external','review','attention','dispatched_review'].includes(n.state)?'passed':n.state;
    add(key,n.tier+' · '+friendly(n.model),name(n),workText(n),i,n.deliverable?'final':'task',execColor,working);
-   add('r'+i,'审查',friendly(n.reviewer),reviewText(n),i,'judge',returning?'revise':checking?'checking':n.state==='working'?'queued':n.state,checking);
+   add('r'+i,'审查',friendly(n.reviewer),reviewText(n),i,'judge',returning?'revise':checking?'checking':n.state==='working'||n.state==='blocked'&&!hasDraft(n)?'queued':n.state,checking);
    const received=!['queued','dispatched','cancelled'].includes(n.state)||n.revision;
    for(const from of n.after.length?n.after.map(j=>'r'+j):['start'])line(from,key,forward?'forward':received?'done':'idle');
    const judgement=checking?'checking':returning?'revise':n.state==='passed'?'done':n.state==='external'?'wait':n.state==='attention'||n.state==='blocked'?'issue':'idle';
    line(key,'r'+i,judgement,checking?(n.revision?'复审':'审查'):returning?'退回修改':'')
   }
   if(!standard&&r.nodes.length){
-   const delivered=['done','pending'].includes(r.state);
-   add('end','交付',r.state==='summary'?'Codex 汇总':'人工验收',delivered?lookup(r.state):r.state==='cancelled'?'已取消':'待交付',r.nodes.length-1,'end',delivered?r.state:'queued');
+   const delivered=['done','delivered','pending'].includes(r.state);
+   add('end','交付',r.state==='summary'?'Codex 汇总':'交付结果',delivered?lookup(r.state):r.state==='cancelled'?'已取消':'待交付',r.nodes.length-1,'end',delivered?(r.state==='pending'?'pending':'done'):'queued');
    for(const n of r.nodes)if(!r.nodes.some(x=>x.after.includes(n.index)))line('r'+n.index,'end',n.state==='passed'?'done':'idle')
   }
   return {cards,edges}
@@ -271,8 +274,10 @@ const RouteMap=(()=>{
    const progress=el('progress','boardProgress');progress.setAttribute('aria-label','任务完成进度');
    const frame=el('div','boardScroll'),map=el('div','smallMap'),log=el('div','boardLog');
    frame.tabIndex=0;frame.setAttribute('aria-label','任务流程图，选择节点查看详情');frame.append(map);
-   const tabs=el('div','boardTabs'),mapBtn=button('流程图',null,()=>switchView(false)),logBtn=button('记录',null,()=>switchView(true));
-   tabs.append(mapBtn,logBtn);
+   const team=el('div','boardTeam');team.setAttribute('aria-label','实际执行记录');
+   const tabs=el('div','boardTabs'),mapBtn=button('流程图',null,()=>switchView('map')),logBtn=button('记录',null,()=>switchView('log'));
+   const teamBtn=button('执行明细',null,()=>switchView('team'),'teamTab');teamBtn.hidden=!r.monitor;
+   tabs.append(mapBtn,teamBtn,logBtn);
    const toolbar=el('div','boardToolbar'),meter=el('small','boardBill');
    const controls=el('div','boardActions'),legend=el('div','boardLegend');
    for(const [kind,text] of [['go','执行'],['check','审查'],['back','返修']]){
@@ -290,16 +295,18 @@ const RouteMap=(()=>{
    nav.append(badge);if(!mobile&&pick)nav.append(pick);else nav.append(el('span','grow'));nav.append(play,expand);if(mobile)nav.append(fold);
    toolbar.append(tabs,legend,track);
    const meta=el('div','boardFooter');meta.append(meter,actions);
-   wrap.append(nav,message,progress,toolbar,frame,log,replayFoot,controls,meta);
+   wrap.append(nav,message,progress,toolbar,frame,team,log,replayFoot,controls,meta);
    parent.replaceChildren(wrap);
    let ro,raf;
-   function dispose(){clearTimeout(panel.timer);ro?.disconnect();cancelAnimationFrame(raf)}
+   function dispose(){clearTimeout(panel.timer);ro?.disconnect();cancelAnimationFrame(raf);receipt.dispose()}
    panel={wrap,id:r.id,follow:true,run:r,view:'map',pick,t,position:-1,paint,controls,dispose};
    panels.set(parent,panel);
-   function switchView(show){
-    panel.view=show?'log':'map';log.hidden=!show;frame.hidden=show;legend.hidden=show;track.hidden=show;
-    mapBtn.setAttribute('aria-pressed',String(!show));logBtn.setAttribute('aria-pressed',String(show));
-    if(!show&&panel.run)paint()
+   const receipt=Team.observe(panel);
+   function switchView(view,redraw=true){
+    panel.view=view;log.hidden=view!=='log';team.hidden=view!=='team';
+    frame.hidden=legend.hidden=track.hidden=view!=='map';
+    for(const [btn,which] of [[mapBtn,'map'],[teamBtn,'team'],[logBtn,'log']])btn.setAttribute('aria-pressed',String(view===which));
+    if(redraw)paint()
    }
    function startTracking(){
     if(!panel.follow)return;
@@ -320,7 +327,7 @@ const RouteMap=(()=>{
    function runReplay(){
     if(panel.position>=0){endReplay();return}
     panel.frames=frames(panel.run);if(!panel.frames.length)return;
-    switchView(false);wrap.classList.remove('folded');panel.follow=true;track.setAttribute('aria-pressed','true');
+    switchView('map',false);wrap.classList.remove('folded');panel.follow=true;track.setAttribute('aria-pressed','true');
     controls.hidden=true;toolbar.hidden=true;play.textContent='实时';replayFoot.hidden=false;
     progressInput.max=String(panel.frames.length-1);step()
    }
@@ -348,11 +355,20 @@ const RouteMap=(()=>{
         el('span','',(e.node==null?'':'#'+(e.node+1)+' · ')+e.event));log.append(item)
      }
     }
+    if(!replay&&run.monitor){
+     const blocked=run.monitor.blocked;
+     if(blocked&&!panel.wasBlocked&&panel.view==='map')switchView('team',false);
+     panel.wasBlocked=blocked;
+     if(panel.view==='team')Team.render(team,actual);
+     if(blocked&&actual.mode==='hybrid'&&!actual.incoming&&!actual.outgoing)meter.textContent='用量与费用未返回';
+     else if(actual.mode==='hybrid'&&run.monitor.rows.some(x=>x.status==='failed'&&(x.cost==null||x.usage_source==='仅有部分用量')))meter.textContent+=' · 部分用量未知';
+     requestAnimationFrame(receipt.seen)
+    }
     if(panel.view!=='map')return;
     const width=frame.clientWidth||300;
     const geom=render(map,run,{small:true,width,pick:(i,k)=>open(panel.t,i,k)});
     let focus=map.querySelector('.revise.hot,.checking.hot')||map.querySelector('.hot');
-    if(!focus&&run.state==='pending')focus=map.querySelector('.end');
+    if(!focus&&['pending','delivered','done'].includes(run.state))focus=map.querySelector('.end');
     if(!focus)focus=map.querySelector('.blocked,.external,.attention');
     if(panel.follow&&focus){
      cancelAnimationFrame(raf);
@@ -369,7 +385,7 @@ const RouteMap=(()=>{
      })
     }
    }
-   log.hidden=true;mapBtn.setAttribute('aria-pressed','true');
+   switchView(r.monitor&&(Team.direct||t.source==='mcp'||t.source==='api'||r.monitor.blocked)?'team':'map',false);
    ro=new ResizeObserver(()=>{if(!wrap.isConnected){dispose();return}if(frame.clientWidth&&panel.width!==frame.clientWidth){panel.width=frame.clientWidth;paint()}});
    ro.observe(frame);
   }
@@ -388,8 +404,8 @@ const RouteMap=(()=>{
   panels.get(parent)?.dispose();panels.delete(parent)
  }
  function mobile(){
-  const host=$('phoneWorkflow'),t=turns.at(-1);
-  if(!t||t.engine!=='flow'||!shortView.matches||Panels.visible()||root.classList.contains('writing')){
+  const host=$('phoneWorkflow'),t=Team.current();
+  if(Reader.active||!t||t.engine!=='flow'||!shortView.matches||Panels.visible()||root.classList.contains('writing')){
    host.hidden=true;return
   }
   if(cache&&cache.r.id===t.id){
@@ -402,12 +418,15 @@ const RouteMap=(()=>{
   root.classList.remove('watchFlow')
  }
  function loaded(){
-  const t=turns.at(-1);
-  if(t?.engine!=='flow')return;
+  const t=Team.current();
+  if(t?.engine!=='flow'){
+   if(activeId)changed();
+   return
+  }
   root.classList.add('watchFlow');
   if(t.id!==activeId){
    activeId=t.id;
-   if(!shortView.matches&&!Panels.visible()&&!dialog.open&&!root.classList.contains('open'))Panels.open('trace')
+   if(!Reader.active&&!shortView.matches&&!Panels.visible()&&!dialog.open&&!root.classList.contains('open'))Panels.open('trace',Team.focusId(room))
   }
   if(t.workflow){
    cache={r:t.workflow};recordVersion=t.version;mobile()
@@ -416,6 +435,6 @@ const RouteMap=(()=>{
    api('flow_get',{tid:t.id}).then(r=>{if(activeId===r.id){cache={r};mobile()}}).catch(error)
   }
  }
- shortView.addEventListener('change',()=>{if(!shortView.matches&&activeId&&!Panels.visible()&&!dialog.open)Panels.open('trace');mobile()});
+ shortView.addEventListener('change',()=>{if(!Reader.active&&!shortView.matches&&activeId&&!Panels.visible()&&!dialog.open)Panels.open('trace');mobile()});
  return {render,dock,loaded,changed,release,mobile,overview,frames}
 })();

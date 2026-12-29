@@ -92,6 +92,10 @@ const Studio=(()=>{
   nextJump=tid;openRoom(id)
  }
  function jump(tid,tail=false){
+  if(Reader.active){
+   if(Team.current()?.id!==tid&&turns.some(t=>t.id===tid))Team.select(tid);
+   return
+  }
   const node=[...$('messages').querySelectorAll('.assistant')].find(x=>x.dataset.tid===tid);
   if(!node)return;
   const item=tail?node.querySelector('.pending')||node:node.previousElementSibling;
@@ -125,7 +129,8 @@ const Studio=(()=>{
   body.append(el('p','','使用本机登录发起独立的只读文本任务。只提交当前问题、选中的历史和附件文本，不继承桌面对话。使用账户额度，费用以账户为准。'));
   const retain=selectField(body,'会话记录',[['off','独立任务'],['on','持续会话 · 在 Codex 本机保存']],persistent?'on':'off');
   body.append(el('small','','持续会话将复用本对话上一轮 Codex 记录，包含此前已提交的上下文。更换联网选项后新建会话。'));
-  const level=selectField(body,'推理强度',[['low','低'],['medium','中'],['high','高'],['xhigh','很高']],effort);
+  const level=selectField(body,'推理强度',[['low','低'],['medium','中'],['high','高'],['xhigh','很高'],['max','最高'],['ultra','超高']],effort);
+  body.append(el('small','','具体支持档位和输出上限由本机 CLI 当前模型决定。'));
   const search=selectField(body,'联网搜索',[['off','关闭'],['on','允许 Codex 联网搜索']],web?'on':'off');
   body.append(button('选用 Codex',null,()=>{engine='codex';persistent=retain.value==='on';mode='hybrid';model='';effort=level.value;web=search.value==='on';dialog.close();updateTools()},'primary'))
  }
@@ -175,6 +180,7 @@ const Studio=(()=>{
  }
  function params(){
   const info={...Flow.params(),engine,task_mode:task,instructions:edit?'':get('instructions','')};
+  if(engine!=='codex')Object.assign(info,effortParams());
   if(engine==='codex')Object.assign(info,{allow_cli:'1',revision:'',persistent:persistent?'1':'0',effort,web:web?'1':'0'});
   return info
  }
@@ -198,10 +204,11 @@ const Studio=(()=>{
   if(!out||t?.status!=='running')return;
   streamBusy=true;
   try{
-   const data=await api('partial',{tid:t.id});
+   const data=await api('partial',{tid:t.id,view:Reader.active?'reading':''});
    if(out.isConnected&&data.text){
-    const follow=feed.scrollHeight-feed.scrollTop-feed.clientHeight<100;
-    out.textContent=data.text;if(follow)feed.scrollTop=feed.scrollHeight
+    const scroll=out.closest('.readText')||feed;
+    const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<100;
+    out.textContent=data.text;if(follow)scroll.scrollTop=scroll.scrollHeight
    }
   }catch{}finally{streamBusy=false;if(streamAgain){streamAgain=false;partial()}}
  }
@@ -279,9 +286,10 @@ const Studio=(()=>{
   const ids=get('unread',[]);
   add(ids.includes(r.id)?'标为已读':'标为未读','','chat',()=>{put('unread',ids.includes(r.id)?ids.filter(s=>s!==r.id):[...ids,r.id]);drawHistory()})
  }
- function exportChat(kind){
+ async function exportChat(kind){
   const r=rooms.find(r=>r.id===room);if(!r)return;
-  const all=[...(link.items||[]),...turns].map(t=>({question:t.task,answer:t.diff||t.reply,model:t.model,created:t.created,status:t.status,tokens:t.tokens}));
+  const data=Reader.active?await api('detail'):{branch:link,turns};
+  const all=[...(data.branch.items||[]),...data.turns].map(t=>({question:t.task,answer:t.diff||t.reply,model:t.model,created:t.created,status:t.status,tokens:t.tokens}));
   const text=kind==='json'?JSON.stringify({title:r.name,turns:all},null,2):all.map(t=>
    (kind==='md'?'## ':'')+'我\n\n'+t.question+'\n\n'+(kind==='md'?'## ':'')+'Hybrid\n\n'+t.answer).join('\n\n');
   Rich.download(r.name.slice(0,56)+'.'+kind,text)
@@ -292,12 +300,13 @@ const Studio=(()=>{
   add('命令菜单','Ctrl + Shift + P','command',commands);
   add('任务中心','','activity',activity);
   add('工作区','','panel',()=>Panels.open());
-  add('对照阅读','','chat',()=>Panels.open('compare'));
+  add('跨对话对照','','chat',()=>Panels.open('compare'));
   if(room){
+   add(Reader.classic?'返回阅读工作台':'展开完整对话',Reader.classic?'':'载入所有历史消息','list',Reader.toggleClassic);
    add('对话内查找','Ctrl + F','search',find);
    const r=rooms.find(r=>r.id===room);
    if(r)add('管理对话','重命名、置顶或归档','chat',()=>actions(r,$('chatMenu')));
-   add('导出对话','','save',()=>{modal('导出到本机');for(const k of ['md','txt','json'])option(({md:'Markdown',txt:'纯文本',json:'JSON'})[k],'含分支引用的文字，不含附件原件','save',()=>{exportChat(k);dialog.close()})})
+   add('导出对话','','save',()=>{modal('导出到本机');for(const k of ['md','txt','json'])option(({md:'Markdown',txt:'纯文本',json:'JSON'})[k],'含分支引用的文字，不含附件原件','save',()=>{exportChat(k).catch(error);dialog.close()})})
   }
   add('项目指令','','sliders',instructions);add('提示词库','','doc',templates);
   add('切换深浅色','','moon',()=>$('theme').click());add('工作台偏好','','settings',preferences);add('键盘快捷键','','keyboard',shortcuts)
@@ -329,11 +338,18 @@ const Studio=(()=>{
  }
  function find(){
   if(!room)return;
-  findBar.hidden=false;const q=el('input');q.placeholder='在本对话中查找';q.maxLength=160;
+  findBar.hidden=false;const q=el('input');q.placeholder=Reader.active?'查找当前显示的正文':'在本对话中查找';q.maxLength=160;
   const count=el('small');count.id='matches';
   const quit=()=>{query='';findBar.hidden=true;highlight();input.focus()};
   const control=(key,title,fn)=>{const b=button('',key,fn);b.title=title;b.setAttribute('aria-label',title);return b};
   findBar.replaceChildren(q,count,control('up','上一个',()=>selectMatch(-1)),control('down','下一个',()=>selectMatch(1)),control('close','关闭查找',quit));
+  if(Reader.active){
+   const all=button('全部轮次',null,async()=>{
+    await Reader.toggleClassic();
+    if(!Reader.active){all.remove();q.placeholder='在本对话中查找';highlight();q.focus()}
+   });
+   all.title='载入完整对话并查找';findBar.append(all)
+  }
   q.oninput=()=>{query=q.value;index=0;highlight()};
   q.onkeydown=e=>{if(e.isComposing)return;if(e.key==='Enter')selectMatch(e.shiftKey?-1:1);if(e.key==='Escape'){e.stopPropagation();quit()}};
   q.focus()
@@ -550,7 +566,16 @@ const Studio=(()=>{
   }
   if(e.altKey&&e.key==='Enter'){e.preventDefault();e.stopImmediatePropagation();enqueue()}
   if(e.key==='ArrowUp'&&!input.value&&!edit&&!busy){
-   const s=turns.filter(t=>!t.edit).at(-1)?.task||lastInput;
+    const last=turns.filter(t=>!t.edit).at(-1);
+    if(last?.task_length||last?.index_only){
+     e.preventDefault();
+     const id=room;
+     api('detail',{view:'turn',tid:last.id}).then(data=>{
+      if(room===id&&!input.value&&!edit&&!busy){setText(data.turns[0].task);saveInput()}
+     }).catch(error);
+     return
+    }
+    const s=last?.task||lastInput;
    if(s){e.preventDefault();setText(s);saveInput()}
   }
  },true);
@@ -563,7 +588,7 @@ const Studio=(()=>{
    return
   }
   if(!e.ctrlKey&&!e.metaKey)return;
-  const map={'shift+p':commands,'j':()=>$('showDesk').click(),'b':()=>$(root.classList.contains('open')||(!root.classList.contains('collapsed')&&innerWidth>980)?'fold':'unfold').click(),
+   const map={'shift+p':commands,'j':()=>$('showDesk').click(),'b':()=>$(root.classList.contains('open')||(!Reader.active&&!root.classList.contains('collapsed')&&innerWidth>980)?'fold':'unfold').click(),
    'shift+e':()=>Panels.open('files'),'shift+l':()=>Panels.open('canvas'),'shift+m':()=>$('model').click(),',':globalPanel,'/':shortcuts};
   if(room&&!e.target.closest('.editor'))map.f=find;
   const fn=map[(e.shiftKey?'shift+':'')+e.key.toLowerCase()];

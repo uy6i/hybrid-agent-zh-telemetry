@@ -2,10 +2,11 @@
 (() => {
  const button=$('followAI'), notice=$('syncNotice'), view=$('syncView');
  const session=document.querySelector('meta[name=session]');
+ const initial=new URL(location.href);
  let follow=sessionStorage.getItem('hybridFollow')!=='off';
  let socket, retry, timeout, fallback, retryDelay=600, stopped=false, online=false;
- let initialized=false, lastExternal, suggestion, navigation=0;
- let inbox=[],fetching=false,again=false;
+ let initialized=false, suggestion, navigation=0, firstSync=true;
+ let inbox=[];
  try{inbox=JSON.parse(sessionStorage.getItem('hybrid-notices')||'[]')}catch{}
  function paintQueue(){
   sessionStorage.setItem('hybrid-notices',JSON.stringify(inbox));
@@ -14,24 +15,44 @@
   const name=projects.find(p=>p.id===suggestion.project)?.name;
   $('syncText').textContent=(name?name+' · ':'')+'收到新 AI 任务'+(inbox.length>1?'（'+inbox.length+'）':'')
  }
- async function checkInbox(){
-  if(fetching){again=true;return}
-  fetching=true;
-  try{
-   for(const p of projects.filter(p=>!p.hidden&&p.available)){
-    const mark='hybrid-last.'+p.id,old=sessionStorage.getItem(mark);
-    const data=await api('inbox',{project:p.id,after:old||0});
-    if(old!==null)for(const item of data.items){
-     if(p.id===project&&item.room===room)continue;
-     const key=p.id+'.'+item.room+'.'+item.seq;
-     if(!inbox.some(x=>x.key===key))inbox.push({project:p.id,room:item.room,key})
-    }
-    sessionStorage.setItem(mark,String(data.items.at(-1)?.seq??old??0))
-   }
-   paintQueue()
-  }catch{}finally{fetching=false;if(again){again=false;checkInbox()}}
+ const sameRoom=(a,b)=>a.project===b.project&&a.room===b.room;
+ const viewing=item=>item.project===project&&item.room===room&&item.tid===Team.focusId(room);
+ function remember(item){
+  if(viewing(item))return;
+  inbox=inbox.filter(other=>!sameRoom(other,item));
+  inbox.push(item)
  }
- const url=event=>'?project='+encodeURIComponent(event.project)+'#'+encodeURIComponent(event.room);
+ async function checkInbox(batch){
+  const available=projects.filter(p=>!p.hidden&&p.available);
+  const results=await Promise.allSettled(available.map(async p=>{
+   const mark='hybrid-last.'+p.id,old=sessionStorage.getItem(mark);
+   const data=await api('inbox',{project:p.id,after:old??Number.MAX_SAFE_INTEGER});
+   return {id:p.id,mark,old,...data}
+  }));
+  const restore=firstSync&&(initial.searchParams.get('follow')==='1'||!initial.hash&&!initial.searchParams.has('new'));
+  const scoped=restore&&!initial.hash&&initial.searchParams.get('project');
+  const candidates=[];
+  inbox=inbox.filter(item=>available.some(p=>p.id===item.project)&&!viewing(item));
+  for(const result of results){
+   if(result.status==='rejected')continue;
+   const {id,mark,old,items,latest}=result.value;
+   sessionStorage.setItem(mark,String(latest?.seq||0));
+   if(!latest)continue;
+   const incoming=old!==null?items:[];
+   for(const item of incoming)remember({project:id,...item});
+   // A task started before the page connected is still the active target.
+   // Preserve explicit links on the first load, including historical rounds.
+   const atHome=restore&&(!scoped||scoped==='default'||scoped===id);
+   if(batch.catchUp||batch.external===id||atHome||!firstSync&&incoming.length)
+    candidates.push({project:id,...latest})
+  }
+  if(results.length&&results.every(x=>x.status==='rejected'))throw results[0].reason;
+  firstSync=false;
+  inbox.sort((a,b)=>b.stamp-a.stamp);paintQueue();
+  return candidates.sort((a,b)=>b.stamp-a.stamp)[0]
+ }
+ const url=(item,auto)=>'?project='+encodeURIComponent(item.project)+'&view=team'+
+  (item.tid?'&tid='+encodeURIComponent(item.tid):'')+(auto?'&follow=1':'')+'#'+encodeURIComponent(item.room);
 
  function paint(){
   const state=online?'实时同步已连接':'实时连接恢复中，暂用定时刷新';
@@ -46,6 +67,7 @@
   follow=!follow;
   sessionStorage.setItem('hybridFollow',follow?'on':'off');
   paint();
+  if(follow)queue({inbox:true,catchUp:true,catalog:true,list:true,detail:true});
   toast(follow?'将自动打开新 AI 任务，输入时只提醒':'只同步列表和当前对话，不自动跳转')
  };
  function dismiss(){inbox.shift();paintQueue()}
@@ -58,13 +80,10 @@
   return submitting||changingPermission||dialog.open||!$('popup').hidden||dictation||
    Studio.protected()||files.length||edit||$('input').value.length||cross&&drafts.size
  }
- function show(event){
-  if(!inbox.some(x=>x.room===event.room&&x.project===event.project))inbox.push(event);
-  paintQueue()
- }
- function enter(event){
-  inbox=inbox.filter(x=>x.project!==event.project||x.room!==event.room);paintQueue();
-  if(event.project!==project){location.assign(url(event));return}
+ function enter(event,auto=false){
+  inbox=inbox.filter(x=>!sameRoom(x,event));paintQueue();
+  if(event.project!==project){location.replace(url(event,auto));return}
+  Team.focus(event.room,event.tid||'',auto);
   filter='';openRoom(event.room)
  }
  view.onclick=()=>{
@@ -88,19 +107,19 @@
   if(submitting){scheduled=setTimeout(flush,200);return}
   const batch=changes;changes={};working=true;
   try{
-   if(!initialized){await startDesk();initialized=true;await checkInbox()}
+   if(!initialized){await startDesk();initialized=true;batch.inbox=true}
    else{
     if(batch.catalog)await renderProjects(true);
     if(batch.list)await refresh();
    }
-   if(batch.inbox)await checkInbox();
-   const next=batch.target;
-   if(next&&(next.project!==project||next.room!==room)){
+   const before=batch.navigation??navigation;
+   const next=batch.inbox&&await checkInbox(batch);
+   if(next&&!viewing(next)){
     const cross=next.project!==project;
-    if(follow&&!batch.held&&batch.navigation===navigation&&!protectedInput(cross)&&!root.classList.contains('open')){
-     enter(next);return
+    if(follow&&!batch.held&&before===navigation&&!protectedInput(cross)&&!root.classList.contains('open')){
+     enter(next,true);return
     }
-    show(next)
+    remember(next);paintQueue()
    }
    if(room&&batch.detail)await load()
   }catch(e){
@@ -121,27 +140,25 @@
   if(event.event==='schedule'){toast('定时任务需要确认，请打开协作与工具。');return}
   if(event.event==='text'){if(event.project===project&&event.room===room)Studio.partial();return}
   const sync=event.event==='ready'||event.event==='sync';
-  const latest=sync?event.latest:event.follow?event:null;
-  const change={};if(latest||sync)change.inbox=true;
-  if(sync||event.event==='projects')change.catalog=true;
+  const change={};
+  if(event.follow||sync)change.inbox=true;
+  if(sync||event.follow||event.event==='projects')change.catalog=true;
   if(sync||event.event==='settings'||event.project===project){
    change.list=true;
    if(sync||event.room===room)change.detail=true
   }
-  if(latest&&lastExternal!==latest.follow){
-   // Initial connection must not hijack a manually opened link.
-   if(lastExternal!==undefined){
-    change.target=latest;change.navigation=navigation;change.held=!follow||protectedInput(latest.project!==project)||root.classList.contains("open")
-   }
-   lastExternal=latest.follow
-  }else if(sync&&!latest)lastExternal=null;
+  if(event.follow){
+   change.external=event.project;
+   if(initialized)change.navigation=navigation;
+   change.held=!follow||protectedInput(event.project!==project)||root.classList.contains('open')
+  }
   if(Object.keys(change).length)queue(change)
  }
 
  function offline(){
   online=false;paint();
   if(!fallback)fallback=setInterval(()=>{
-   if(!document.hidden||busy)queue({list:true,detail:true,catalog:true})
+   if(!document.hidden||busy)queue({list:true,detail:true,catalog:true,inbox:true})
   },4500)
  }
  async function reconnect(expired){
@@ -189,7 +206,7 @@
   if(e.persisted){stopped=false;offline();connect()}
  });
  document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden&&!stopped&&!online)queue({list:true,detail:true,catalog:true})
+  if(!document.hidden&&!stopped)queue({list:true,detail:true,catalog:true,inbox:true})
  });
  paint();connect();queue({list:true})
 })();

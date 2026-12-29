@@ -86,3 +86,48 @@ class LiveTests(unittest.TestCase):
         _, latest = self.subscribe()
         self.assertIsNone(latest)
         self.assertEqual(self.post("list")["rooms"], [])
+
+    def test_follow_cursor_survives_another_web_turn(self):
+        # An API client can omit source. A later message from the web is not its task.
+        sent = self.post("send", text="由接口提交", mode="mock", model="fable")
+        room = sent["room"]
+        first = self.post("inbox")["latest"]
+        self.assertEqual(first["tid"], sent["tid"])
+        self.assertEqual(set(first), {"seq","stamp","room","tid"})
+        self.assertEqual(self.post("inbox", after=first["seq"]), {"items":[], "latest":first})
+        self.wait_turn(room)
+        turn = self.post("detail",room=room)["turns"][-1]
+        self.post("approve", room=room, tid=turn["id"], version=turn["version"])
+        self.wait_turn(room)
+        self.post("send", room=room, text="网页续问", source="web", mode="mock")
+        self.wait_turn(room)
+        self.assertEqual(self.post("inbox")["latest"], first)
+        self.post("archived", room=room, value="1")
+        self.assertIsNone(self.post("inbox")["latest"])
+
+    def wait_turn(self, room):
+        import time
+        for _ in range(150):
+            turn = self.post("detail", room=room)["turns"][-1]
+            if turn["status"] != "running":
+                return turn
+            time.sleep(.05)
+        self.fail("Mock turn did not settle")
+
+    def test_follow_round_and_review_without_polling_side_effects(self):
+        first = self.post("send", text="第一轮", source="mcp", mode="mock", model="fable", collaboration="1")
+        self.wait_turn(first["room"])
+        initial = self.post("inbox")["latest"]
+        record = self.post("flow_get", **first, source="mcp")
+        self.assertEqual(initial["tid"], first["tid"])
+        self.assertEqual(self.post("inbox")["latest"], initial)
+        review = self.post("flow_review", **first, version=record["version"], node=0, result="pass",
+                           reviewer="Codex", comments="模拟核对", source="mcp")
+        self.assertGreater(self.post("inbox")["latest"]["seq"], initial["seq"])
+        self.post("flow_summary", **first, version=review["version"], text="已整理", source="mcp")
+        second = self.post("send", text="第二轮", source="api", mode="mock", model="sol",
+                           room=first["room"], collaboration="1")
+        self.wait_turn(first["room"])
+        result = self.post("inbox", after=initial["seq"])
+        self.assertEqual([x["tid"] for x in result["items"]], [first["tid"],first["tid"],second["tid"]])
+        self.assertEqual(result["latest"]["tid"], second["tid"])

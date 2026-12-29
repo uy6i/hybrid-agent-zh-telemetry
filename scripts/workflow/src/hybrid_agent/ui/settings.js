@@ -139,6 +139,78 @@ function apiPanel(){
  for(const c of connections)addRow(c.id,c.name,c.url+' · '+c.models.length+' 个模型',c);
  body.append(button('添加 API','plus',()=>connectionEditor(),'primary'))
 }
+let modelProfiles={};
+const effortNames={auto:'自动',none:'关闭',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高'};
+const tuning=new Map();
+function tuneKey(){return [project,activeAPI()?.revision||'pool',mode,model].join('|')}
+function effortParams(){return tuning.get(tuneKey())||{api_effort:'auto',max_output_tokens:''}}
+function tunableModels(){
+ return (models[mode]||[]).filter(m=>m.available&&(model?m.key===model:['openai','anthropic'].includes(m.provider)))
+}
+function effortSummary(){
+ const pref=effortParams(),list=tunableModels(),one=model?list[0]:null;
+ const e=pref.api_effort==='auto'?one?.effort:pref.api_effort;
+ const limit=+pref.max_output_tokens||one?.effort_outputs?.[e]||one?.max_output_tokens;
+ return (e?effortNames[e]+' · '+e:'按模型自动')+' · '+(limit?'最多 '+fmt(limit)+' Token':'使用各模型输出上限')
+}
+function updateEffort(){
+ const btn=$('apiTune');
+ btn.hidden=Studio.params().engine==='codex'||mode!=='hybrid';
+ btn.disabled=submitting||busy;
+ btn.textContent='推理 · '+effortNames[effortParams().api_effort];btn.title=effortSummary();
+ btn.onclick=openEffort
+}
+function openEffort(){
+ modal('推理强度与最大输出');dialog.className='config';
+ const list=tunableModels(),pref=effortParams(),current=tuneKey();
+ const shared=(list[0]?.efforts||[]).filter(k=>list.every(m=>m.efforts.includes(k)));
+ const names=lst=>lst.map(k=>[k,effortNames[k]+' · '+k]);
+ body.append(el('p','',model?'当前模型 · '+model+'。其他审查或升档模型使用各自的设置。':'自动选模只列出共同支持的档位。选择具体模型可查看其全部档位。'));
+ const level=selectField(body,'推理强度',[['auto','自动 · 使用模型默认'],...names(shared)],pref.api_effort);
+ if(!level.value)level.value='auto';
+ const out=field(body,'本次最大输出（Token）',pref.max_output_tokens,'number');
+ out.step='1';out.min='1';
+ const tip=el('div','effortHint');body.append(tip);
+ const limit=m=>m.effort_outputs?.[level.value==='auto'?m.effort:level.value]||m.max_output_tokens;
+ function update(){
+  tip.replaceChildren();
+  const caps=list.map(limit).filter(Boolean);
+  out.placeholder=caps.length===1?'默认 '+fmt(caps[0]):'留空使用各模型声明值';
+  for(const m of list){
+   const k=level.value==='auto'?m.effort:level.value;
+   tip.append(el('p','',m.key+' · '+(k||'服务默认')+' · '+(limit(m)?'最多 '+fmt(limit(m))+' Token':'未声明上限')))
+  }
+  tip.append(el('p','','推理强度和输出上限分别设置。上限包含推理开销，实际用量按返回结果统计。'))
+ }
+ level.onchange=update;update();
+ body.append(button('应用设置','check',()=>{
+  if(current!==tuneKey())return notice('模型已切换，请重新选择。','error');
+  if(out.validity.badInput||out.value&&(!Number.isSafeInteger(+out.value)||+out.value<1||list.some(m=>limit(m)&&+out.value>limit(m))))return notice('请输入不超过当前模型上限的正整数。','error');
+  tuning.set(current,{api_effort:level.value,max_output_tokens:out.value});dialog.close();updateTools()
+ },'primary'))
+}
+function levelFields(parent,protocol,id,output,windowSize,m){
+ const container=el('div','levelSettings');parent.append(container);
+ let selection,entries={};
+ function render(){
+  const name=id.value.trim().split('/').at(-1),preset=modelProfiles[name];
+  const p=preset&&preset[0]===protocol.value?preset:null;
+  const keys=p?p[1]:Object.keys(effortNames).filter(k=>k!=='auto'&&(protocol.value==='openai'||k!=='none'));
+  const keep=selection?.value||m.effort||'auto';
+  container.replaceChildren();
+  selection=selectField(container,'默认推理强度',[['auto',p?'自动 · '+p[2]:'不额外指定'],...keys.map(k=>[k,effortNames[k]+' · '+k])],keys.includes(keep)?keep:'auto');
+  if(p&&!m.window&&!windowSize.dataset.edited)windowSize.value=p[4];
+  output.placeholder=p?'默认 '+fmt(p[3]):'按服务商声明填写';
+  const detail=el('details');detail.append(el('summary','','分档最大输出 · 留空沿用模型上限'));
+  const grid=el('div','limitTable');detail.append(grid);container.append(detail);
+  entries=Object.fromEntries(keys.map(k=>[k,field(grid,effortNames[k]+' · '+k,entries[k]?.value??m.effort_outputs?.[k]??'','number',output.value||String(p?.[3]||'继承'))]))
+ }
+ windowSize.addEventListener('input',()=>{windowSize.dataset.edited='1'});
+ id.addEventListener('input',render);protocol.addEventListener('change',render);
+ output.addEventListener('input',()=>{for(const field of Object.values(entries))field.placeholder=output.value||output.placeholder});
+ render();
+ return ()=>({effort:selection.value,effort_outputs:Object.fromEntries(Object.entries(entries).filter(([,i])=>i.value||i.validity.badInput).map(([k,i])=>[k,Number(i.value)]))})
+}
 function connectionEditor(item){
  modal(item?'编辑 API':'添加 API');dialog.className='config wide';
  const form=el('div','fields');body.append(form);
@@ -157,14 +229,15 @@ function connectionEditor(item){
   const tier=selectField(line,'档位',[['T1','T1'],['T2','T2'],['T3','T3']],m.tier||'T1');
   card.append(line);
   const adv=el('details');adv.open=!!item;
-  adv.append(el('summary','','窗口和价格 · 未填价格按 0 估算'));
+  adv.append(el('summary','','推理、输出与价格 · 未填价格按 0 估算'));
   const grid=el('div','fields');adv.append(grid);
   const windowSize=field(grid,'上下文窗口（Token）',m.window||128000,'number');
   const output=field(grid,'接口声明的最大输出（可选）',m.output||'','number','Anthropic 接口需要');
   const cliff=field(grid,'加价阈值（Token）',m.cliff||'','number','默认等于窗口');
   const priceIn=field(grid,'输入美元 / 百万 Token',m.price_in??0,'number');
   const priceOut=field(grid,'输出美元 / 百万 Token',m.price_out??0,'number');
-  const record=()=>({id:id.value.trim(),tier:tier.value,window:windowSize.value,output:output.value,cliff:cliff.value,price_in:priceIn.value,price_out:priceOut.value});
+  const tuningData=levelFields(adv,protocol,id,output,windowSize,m);
+  const record=()=>({...tuningData(),id:id.value.trim(),tier:tier.value,window:windowSize.value,output:output.value,cliff:cliff.value,price_in:priceIn.value,price_out:priceOut.value});
   records.push(record);
   line.append(button('移除',null,()=>{records.splice(records.indexOf(record),1);card.remove()}));
   card.append(adv);rows.append(card)
@@ -180,7 +253,7 @@ function connectionEditor(item){
    found.append(button('添加',null,()=>{
     if(records.some(r=>r().id===s.value))return;
     const blank=rows.querySelector('.modelLine input');
-    if(blank&&!blank.value.trim())blank.value=s.value;else addModel({id:s.value})
+    if(blank&&!blank.value.trim()){blank.value=s.value;blank.dispatchEvent(new Event('input'))}else addModel({id:s.value})
    },'outline'))
   }catch(err){found.replaceChildren(el('small','error',err.message))}
   finally{trigger.disabled=false}

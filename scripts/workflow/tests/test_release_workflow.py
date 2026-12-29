@@ -49,7 +49,7 @@ class PortableWorkflowTests(unittest.TestCase):
             if run["state"]!="running":
                 break
             time.sleep(.12)
-        self.assertEqual(run["state"],"pending")
+        self.assertEqual(run["state"],"delivered")
         self.assertEqual(run["cost"],0)
         nodes = run["nodes"]
         self.assertEqual(len(nodes),7)
@@ -67,3 +67,9 @@ class PortableWorkflowTests(unittest.TestCase):
                                 if e["node"]==parent and e["phase"]=="passed")
                 self.assertLess(accepted, dispatched)
         self.assertTrue(run["summary"])
+        view = self.post("detail", view="reading", **job).json()["turns"][-1]
+        self.assertEqual(view["status"], "done")
+        first = [row for row in view["workflow"]["monitor"]["rows"] if row["node"] == 0]
+        self.assertEqual([(row["role"],row["revision"]) for row in first],
+                         [("execute",0),("review",0),("execute",1),("review",1)])
+        self.assertTrue(all(row["recap"]["summary"] for row in first))

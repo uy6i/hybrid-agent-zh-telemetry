@@ -98,10 +98,10 @@ ls "$target/SKILL.md"
 能定位技能并列出分区和模型，说明两个入口都已连通。再试一条会保留本地记录的免费模拟任务。
 
 ```text
-使用 $hybrid-workflow，在右侧打开工作台。免费模拟校园开放日的签到、参观路线和雨天预案，跟进到待验收并给我链接。
+使用 $hybrid-workflow，在右侧打开工作台。免费模拟校园开放日的签到、参观路线和雨天预案，跟进到已交付并给我链接。
 ```
 
-在工作台点「流程」查看分支，点节点查看回复和审查意见。「等待人工验收」时由用户检查汇总。正式项目的总管回复另含**最终汇总报告**和**质检报告**。模拟结果只证明流程走通。
+打开「双栏对照」查看稿件和审查意见，点「执行明细 → 流程图」查看分支。已审文字直接交付，点「交付稿」阅读汇总。正式项目的总管回复另含**最终汇总报告**和**质检报告**。模拟结果只证明流程走通。
 
 | 现象 | 处理方式 |
 | --- | --- |
@@ -139,14 +139,20 @@ scripts/workflow/.venv/bin/python -I -B -X utf8 scripts/workflow/hybrid_mcp/chec
 | 单轮对话 | `send_mock`、`send_live` | 默认新建对话且不带历史，续写时指定已完成的 `room` 及允许的历史范围。 |
 | 多模型协作 | `workflow_mock`、`workflow_live` | 给 `text` 总目标，省略 `steps` 自动规划。需要固定分工时才传入步骤。 |
 | 找回任务 | `list_workflows`、`workflow_status` | 取列表中任务的 `id` 作为 `tid`，同 `project` 和 `room` 查询最新节点、结果与版本。 |
-| 处理复核与汇总 | `submit_review`、`submit_summary` | 仅在等待当前 Codex 复核或汇总时使用。人工验收留给用户。 |
+| 处理复核与汇总 | `submit_review`、`submit_summary` | 仅在等待当前 Codex 复核或汇总时使用。可随完整内容一起提交 `recap`。 |
+| 记录本机结果 | `report_codex` | 记录本机工作或用户已明确作出的接手、等待选择，保留原模型的调用结果。 |
 | 调整执行 | `control_workflow` | 支持暂停、恢复、取消、重跑、改派。后两项会重算受影响的下游节点。 |
 
 ### 调度与恢复
 
+- 任务提交后用 `monitor_url` 定位到具体轮次。工作台从 MCP 或本机 HTTP 接口收到任务时自动通知开启「跟随 AI」的页面，重新打开首页或恢复连接也能跟上最近的任务。顶栏显示当前执行或审查模型，「下次发送设置」只影响网页的新消息。
+- 用 `list_models` 核对推理强度和输出上限。指定模型时可传 `effort` 和 `max_output_tokens`，后者与上下文窗口分开设置。
+- 普通回复可从 `read_turn.recap` 获取摘要，协作回复看 `workflow_status.monitor.rows[].recap`。摘要包含 `title`、`summary`、`key_findings` 和 `open_questions`。工作流顶层的 `summary` 是完整交付稿。没有摘要时直接读取原文。
+- 外部调用失败后先看 `monitor.rows`、用量和已保留的原稿。没有可用的授权路径时，将「Codex 接手」或「等接口恢复」的选择交给用户。记录选择后回读最新版本，避免自动重发。
+
 - 手动步骤填写 `task`、`model` 和 `after`。前置编号从 0 开始，没有依赖的节点可并行。`cross_review=true` 会增加交叉对照。
 - T1 由 T2 审查，T2 由 T3 审查。若任务进入 `external`，先看实际审查者。只有等待 Codex 的节点才由当前 Codex 提交 `pass`、`revise` 或 `uncertain` 及理由。
-- 自动工作流汇总通过后进入 `pending`，此时直接展示已有结果。通过 MCP 手动分工的任务可能进入 `summary`，此时提交汇总后再等待用户验收。`done` 表示流程已验收。
+- 自动工作流汇总通过后进入 `delivered`。通过 MCP 手动分工的任务可能进入 `summary`，此时由当前 Codex 提交一次完整汇总。定时任务授权引用上轮时，按实际提示处理 `pending`。
 - 复核、汇总和控制操作要传入最新 `version`。任务有变化就重新读取。暂停可阻止后续分派，已发出的请求仍可能返回并计费。[完整状态与操作](../../../skills/hybrid-workflow/references/operations.md)
 
 ### 数据和费用

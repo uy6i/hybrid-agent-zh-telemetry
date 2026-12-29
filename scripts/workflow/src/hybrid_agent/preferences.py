@@ -58,6 +58,7 @@ def number(value, low, high, name, kind=float):
 
 
 def models_for(form):
+    from .capabilities import profile,API_LEVELS,CLAUDE_LEVELS
     try:
         data = json.loads(form["models"])
     except (ValueError, KeyError):
@@ -73,7 +74,20 @@ def models_for(form):
         window = number(row["window"], 100, 10000000, "上下文窗口", int)
         output = row.get("output")
         check(not output or str(output).isdigit() and int(output)>0, "输出能力需为正整数。")
+        protocol=form.get("protocol","openai")
+        p=profile(protocol,name)
+        if p:
+            check(not output or int(output)<=p[3],f"{name} 最大输出不得超过 {p[3]}。")
+        effort=row.get("effort") or "auto"
+        levels=p[1] if p else (CLAUDE_LEVELS if protocol=="anthropic" else API_LEVELS)
+        check(effort=="auto" or effort in levels,"该协议不支持选中的推理强度。")
+        limits=row.get("effort_outputs",{})
+        limit=int(output) if output else p[3] if p else window
+        check(isinstance(limits,dict) and all(k in levels and type(v) is int and 0<v<=limit for k,v in limits.items()),
+              "每档输出须为正整数且不得超过已声明的上限。")
         models.append(dict(id=name, tier=row["tier"], window=window, output=int(output) if output else None,
+                           effort=effort,efforts=list(levels) if (p or effort!="auto" or limits) else [],
+                           effort_outputs=limits,
                            cliff=number(row.get("cliff") or window, 1, window, "加价阈值", int),
                            price_in=number(row["price_in"], 0, 100000, "输入价格"),
                            price_out=number(row["price_out"], 0, 100000, "输出价格")))
@@ -90,13 +104,17 @@ def probe(protocol, base, key, model=None):
             if model:
                 from types import SimpleNamespace
                 payload={"model":model["id"],"messages":[{"role":"user","content":"Reply OK."}]}
-                if native:
-                    from .capabilities import output_capacity, ProviderParameterError
-                    try:
-                        spec=SimpleNamespace(model="anthropic/"+model["id"],output=model.get("output"))
-                        payload["max_tokens"]=output_capacity(SimpleNamespace(spec=spec,base_url=base,api_key=key))
-                    except ProviderParameterError as exc:
-                        raise FileInputError(str(exc)) from None
+                from .capabilities import parameters,profile,ProviderParameterError
+                p=profile(protocol,model["id"])
+                level=model.get("effort","auto")
+                if level=="auto":
+                    level=p[2] if p else ""
+                spec=SimpleNamespace(model=protocol+"/"+model["id"],provider=protocol,effort=level,
+                    output=model.get("effort_outputs",{}).get(level) or model.get("output"))
+                try:
+                    payload.update(parameters(SimpleNamespace(spec=spec,base_url=base,api_key=key)))
+                except ProviderParameterError as exc:
+                    raise FileInputError(str(exc)) from None
                 response = client.post(url + ("/messages" if native else "/chat/completions"),json=payload)
             else:
                 response = client.get(url + "/models")

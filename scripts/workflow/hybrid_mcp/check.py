@@ -16,7 +16,7 @@ from mcp.client.stdio import stdio_client
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-TOOLS = {"list_projects", "list_models", "list_chats", "read_turn", "send_mock", "send_live","workflow_live","workflow_mock","list_workflows","workflow_status","submit_review","submit_summary","control_workflow","project_memory"}
+TOOLS = {"list_projects", "list_models", "list_chats", "read_turn", "send_mock", "send_live","workflow_live","workflow_mock","list_workflows","workflow_status","submit_review","submit_summary","control_workflow","project_memory","report_codex"}
 
 
 @contextmanager
@@ -94,7 +94,9 @@ async def check(origin=None):
         result = await call("send_mock", model=model, text=question)
         room = result["room"]
         assert result["url"] == f"{origin}/?project=default#{room}"
+        assert result["monitor_url"] == f"{origin}/?project=default&view=team&tid={result['tid']}#{room}"
         turn = await call("read_turn", room=room, wait_seconds=20)
+        assert turn["monitor_url"] == result["monitor_url"] and turn["id"] == result["tid"]
         assert turn["status"] == "pending" and turn["mode"] == "mock", turn["status"]
         assert turn["text"]
         assert (await call("read_turn", room=room, field="task"))["text"] == question
@@ -107,21 +109,27 @@ async def check(origin=None):
         rejected = await session.call_tool("send_mock", {"room": room, "text": "续写"})
         assert rejected.isError
         assert (await call("read_turn", room=room))["count"] == 1
-        job=await call("workflow_mock",text="模拟多角色",steps=[dict(task="分析",model="luna"),dict(task="复核",model="fable")])
+        first=next(m["key"] for m in models["models"] if m["tier"]=="T1" and m["available"])
+        job=await call("workflow_mock",text="模拟多角色",steps=[dict(task="分析",model=first),dict(task="复核",model="fable")])
         ref={k:job[k] for k in ("tid","room")}
         run=await call("workflow_status",**ref,wait_seconds=8)
         assert run["state"]=="external",run["state"]
-        await call("submit_review",**ref,node=1,version=run["version"],result="pass",comments="模拟检查")
+        review_brief=dict(title="模拟复核",summary="已核对模拟产物。",key_findings=["步骤齐全"],open_questions=[])
+        await call("submit_review",**ref,node=1,version=run["version"],result="pass",comments="模拟检查",recap=review_brief)
         run=await call("workflow_status",**ref)
         assert run["state"]=="summary"
-        await call("submit_summary",**ref,version=run["version"],text="汇总材料")
-        assert (await call("read_turn",room=job["room"]))["status"]=="pending"
+        assert any(x.get("recap")==review_brief and x["text"]=="模拟检查" for x in run["monitor"]["rows"])
+        final_brief=dict(title="任务汇总",summary="各步骤已模拟完成。",key_findings=["模拟流程已验证"],open_questions=["待实测"])
+        await call("submit_summary",**ref,version=run["version"],text="汇总材料",recap=final_brief)
+        delivered=await call("read_turn",room=job["room"])
+        assert delivered["status"]=="done" and delivered["text"]=="汇总材料"
+        assert delivered["recap"]==final_brief
         assert "steps" not in catalog["workflow_live"].inputSchema.get("required",[])
         assert "confirm_cost" in catalog["workflow_live"].inputSchema["required"]
         auto=await call("workflow_mock",text="为校园开放日设计接待方案和物资清单")
         assert auto["automatic"]
         result=await call("workflow_status",room=auto["room"],tid=auto["tid"],wait_seconds=18)
-        assert result["state"]=="pending" and result["summary"] and result["nodes"][-1]["after"]==[0,1]
+        assert result["state"]=="delivered" and result["summary"] and result["nodes"][-1]["after"]==[0,1]
         assert result["nodes"][0]["reviewer"]=="opus" and result["nodes"][1]["reviewer"]=="fable"
         print("Goal-only MCP verified:",len(result["nodes"]),"assignments,",len(result["events"]),"events")
         print("Isolated test passed. Mock submission, search, link, paging and approval checks OK.")

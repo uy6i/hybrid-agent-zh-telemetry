@@ -24,9 +24,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from hybrid_agent.live import LiveUpdates
+from hybrid_agent.recap import for_reader
 
 from hybrid_agent.audit import AuditLogger
 from hybrid_agent.config import get_settings
+from hybrid_agent.capabilities import CLI_LEVELS, request_options, ProviderParameterError, PROFILES, output_for
 from hybrid_agent.edits import check_text, digest, original, proposal, replacement, restore_pair, write_change
 from hybrid_agent.projects import Projects, browse, project_path
 from hybrid_agent.file_access import Access, new_target
@@ -65,6 +67,8 @@ def answer(state):
     if state.get("status") in ("rejected", "degraded"):
         if state["status"] == "rejected":
             return "本轮已取消。"
+        if state.get("context",{}).get("receive_error") or state.get("last_error","").startswith("请求超时"):
+            return safe(state["last_error"])
         if state.get("context_guard_action") == "blocked":
             return state["context_guard_note"]
         if state.get("last_error","").startswith(("模型服务拒绝请求","请在 API 配置")):
@@ -211,10 +215,12 @@ class Desk:
             result.append(dict(id=row["room"], name=row["name"] or row["first_title"],
                                pinned=bool(row["pinned"]), archived=bool(row["archived"]),
                                time=row["created"], status=self.status(row, self.snapshot(row["tid"]))))
-        runs={x[0]:x[1] for x in self.db.execute("SELECT room,state FROM hf_runs WHERE state NOT IN ('done','cancelled')")}
-        for item in result:
-            if item["id"] in runs:
-                item["flow_label"]=flows.LABELS.get(runs[item["id"]],"协作中")
+            if self.flows_id(row["tid"]):
+                latest=self.flows.get(row["tid"])
+                result[-1]["flow_label"]=flows.LABELS.get(latest["state"],"协作中")
+            elif result[-1]["status"]=="pending":
+                prev=self.snapshot(row["tid"]).values or {}
+                result[-1]["followup"]=can_continue(prev) and not (prev.get("context") or {}).get("confirm_chain")
         return workbench.merge_rooms(self.db, result)
 
     def diff(self, s, undo=False):
@@ -259,16 +265,23 @@ class Desk:
                                      data.decode("utf-8-sig").split("\n"), "当前", "待确认", lineterm="")
         return raw, data, "\n".join(lines)
 
-    def detail(self, room):
+    def detail(self, room, *, focus=None, single=None):
         turns = []
         rows = self.rows(room)
+        visible = {focus, rows[-1]["tid"]} if rows and focus is not None else None
         saved = {r[0] for r in self.db.execute("SELECT tid FROM web_flags WHERE saved=1")}
         for row in rows:
             tid = row["tid"]
+            if single is not None and single != tid:
+                continue
+            if visible is not None and tid not in visible:
+                turns.append(dict(id=tid, task=safe(row["title"] or "")[:100], created=row["created"],
+                                  mode=row["mode"], index_only=True))
+                continue
             if self.flows_id(tid):
-                view=self.flows.view(self.flows.get(tid))
+                view=self.flows.view(self.flows.get(tid), reading=visible is not None)
                 view["bookmarked"]=tid in saved
-                turns.append(view)
+                turns.append(workbench.reader_preview(view) if visible is not None else view)
                 continue
             snap = self.snapshot(tid)
             s = snap.values or {}
@@ -282,7 +295,10 @@ class Desk:
             view = dict(id=tid, persistent=bool(ctx.get("persistent") and ctx.get("session")), created=row["created"], bookmarked=tid in saved, canvas=bool(edit.get("canvas")),
                         engine=ctx.get("engine","crew"), source=ctx.get("source",""),
                         task_mode=ctx.get("task_mode","chat"), effort=ctx.get("effort",""), web=ctx.get("web",False),
-                        tier=s.get("current_tier",""), status=status, followup=status=="pending" and can_continue(s), mode=row["mode"], files=json.loads(row["files"]),
+                        api_effort=ctx.get("api_effort",""),max_output_tokens=ctx.get("max_output_tokens"),
+                        model_params=ctx.get("model_params",{}).get(s.get("current_model_key",""),{}),
+                        unverified=safe(ctx.get("unverified","")) if status=="failed" else "",
+                        tier=s.get("current_tier",""), status=status, followup=status=="pending" and can_continue(s) and not ctx.get("confirm_chain"), confirm_chain=bool(ctx.get("confirm_chain")), mode=row["mode"], files=json.loads(row["files"]),
                         api=(s.get("context") or {}).get("api_name",""),
                         task=safe(s.get("context", {}).get("question") or s.get("task") or row["title"]),
                         reply=row["problem"] or answer(s), model=s.get("current_model_key",""),
@@ -321,6 +337,13 @@ class Desk:
                 if edit.get("create") and view["saved"] == "created" and not Path(edit["path"]).exists():
                     if self.db.execute("SELECT 1 FROM web_bin WHERE name=?", (edit["create"],)).fetchone():
                         view["saved"] = "trashed"
+            if not edit and status in ("done","pending"):
+                recap = for_reader(s.get("artifact"))
+                if recap and recap["summary"] != view["reply"]:
+                    view["recap"] = recap
+                    view["brief"] = recap["summary"]
+            if visible is not None:
+                workbench.reader_preview(view)
             turns.append(view)
         return turns
 
@@ -334,6 +357,7 @@ class Desk:
                     opts = direct.codex_options(self.settings, self.preferences, form or {})
                 else:
                     opts = self.preferences.options(self.settings, mode, previous.get("api_revision",""), True)
+                    opts = request_options(opts,previous.get("api_effort","auto"),previous.get("max_output_tokens"),previous.get("api_target",""))
                     if previous.get("engine") == "stream":
                         opts = replace(opts, max_step_retries=0)
             else:
@@ -342,10 +366,7 @@ class Desk:
         if not isinstance(payload,Command) or payload.resume["decision"]=="revise":
             self.stops[tid] = cancel
         self.running.add(room)
-        if external:
-            self.journal.record(room)
-        if self.notify:
-            self.notify("start", project, room, external)
+        self.journal.announce(project, room, external)
 
         def on_model(tier, key):
             with self.lock:
@@ -406,7 +427,7 @@ class Desk:
                     if self.notify:
                         self.notify("finish", project, room)
         self.pool.submit(work)
-        return {"room":room}
+        return {"room":room, "tid":tid}
 
     def send(self, form):
         question = form.get("text","")
@@ -428,14 +449,14 @@ class Desk:
             require(rows or branch["origin"], "会话不存在，请新建对话。")
         previous = rows[-1] if rows else None
         if previous and self.flows_id(previous["tid"]):
-            require(self.flows.get(previous["tid"])["state"] in flows.TERMINAL,"请先完成、取消或另开对话。")
+            require(self.flows.get(previous["tid"])["state"] in flows.TERMINAL|{"delivered"},"请先完成、取消或另开对话。")
         snap = self.snapshot(previous["tid"]) if previous else None
         pending = snap is not None and snap.next == ("human_approval",)
         followup = form.get("confirm_tid")
         if followup:
             require(pending and previous["tid"] == followup and snap.created_at == form.get("confirm_version"),
                     "上一条回复已变化，请重新打开对话后发送。")
-            require(can_continue(snap.values) and not previous["problem"] and not form.get("edit"),
+            require(can_continue(snap.values) and not snap.values.get("context",{}).get("confirm_chain") and not previous["problem"] and not form.get("edit"),
                     "此任务需要单独确认。")
         else:
             require(not pending, "请先处理待审批任务。")
@@ -450,11 +471,12 @@ class Desk:
         if form.get("edit") or form.get("vision")=="1":
             require(engine=="crew" and task_mode=="chat", "文件编辑和视觉任务请使用标准工作流。")
         if engine == "codex":
-            require(mode=="hybrid" and form.get("effort") in ("low","medium","high","xhigh"))
+            require(mode=="hybrid" and form.get("effort") in CLI_LEVELS)
             opts = direct.codex_options(self.settings, self.preferences, form)
             model = "codex"
         else:
             opts = self.preferences.options(self.settings, mode, form.get("revision",""), True)
+            opts = request_options(opts,form.get("api_effort","auto"),form.get("max_output_tokens"),model)
             if engine == "stream":
                 require(mode=="hybrid", "流式直答仅用于真实文本模型。")
                 opts = replace(opts,max_step_retries=0)
@@ -490,10 +512,17 @@ class Desk:
         payload = dict(thread_id=tid, task=task, forced_model=model, profile=profile,
                        context={"question":("画布保存 · "+name if canvas else question), "web_chat": not name,
                                 "engine":engine, "task_mode":task_mode, "effort":form.get("effort","medium"),
+                                "api_effort":opts.api_effort,"api_target":opts.api_target,
+                                "max_output_tokens":opts.output_request,
                                 "web":engine=="codex" and form.get("web")=="1",
                                 "source":form.get("source") if form.get("source") in ("web","mcp","schedule") else "api",
                                 "api_revision":form.get("revision",""),
                                 "api_name":(opts.web_provider or {}).get("name","原有配置")})
+        if engine!="codex" and mode=="hybrid":
+            payload["context"]["model_params"]={key:dict(effort=m.effort,output=output_for(m))
+                for key,m in router.models.items() if m.enabled}
+        if form.get("source")=="schedule":
+            payload["context"]["confirm_chain"]=form.get("confirm_chain","1")=="1"
         if engine=="codex" and form.get("persistent")=="1":
             payload["context"]["persistent"]=True
             old_info=((snap.values or {}).get("context") or {}) if snap else {}
@@ -611,7 +640,11 @@ class Desk:
         with self.lock:
             op, room = form["op"], form.get("room","")
             if op in flows.OPS or (op in {"stop","approve","reject"} and self.flows_id(form.get("tid"))):
-                return self.flows.handle(form)
+                result = self.flows.handle(form)
+                if form.get("source") != "web" and op in {
+                        "flow_control", "flow_review", "flow_summary", "flow_local", "flow_choice"}:
+                    self.journal.announce(form.get("project", "default"), room, True, "focus")
+                return result
             if op in journal.OPS:
                 return self.journal.handle(form)
             if op in {"git_list", "git_diff"}:
@@ -671,12 +704,23 @@ class Desk:
                 models = {}
                 for mode in ("mock","hybrid"):
                     models[mode] = HybridRouter(self.preferences.options(self.settings, mode)).summary_table()
-                return dict(rooms=self.rooms(), models=models, codex=bool(direct.codex_path()), limit=self.settings.max_file_bytes,
+                return dict(rooms=self.rooms(), models=models, model_profiles=PROFILES, codex=bool(direct.codex_path()), limit=self.settings.max_file_bytes,
                             project_readonly=self.access.readonly(),
                             full=self.access.granted(form.get("grant","")), **self.preferences.state())
             if op == "send":
                 return self.send(form)
+            if op == "read_text":
+                return workbench.read_text(self, form)
             if op == "detail":
+                if form.get("view") == "reading" and form.get("source") == "web":
+                    # Avoid pulling inherited documents and prior workflow bodies on each event.
+                    branch = self.db.execute("SELECT origin,anchor FROM web_forks WHERE room=?", (room,)).fetchone()
+                    return dict(turns=self.detail(room, focus=form.get("tid","")),
+                                branch=dict(branch) if branch else {})
+                if form.get("view") == "turn" and form.get("source") == "web":
+                    turns = self.detail(room, single=form["tid"])
+                    require(len(turns) == 1)
+                    return dict(turns=turns)
                 link=workbench.branch(self.db,room)
                 for item in link["items"]:
                     item.pop("revision",None)
@@ -740,7 +784,7 @@ def create_app(settings, port):
 
     async def asset(request):
         name = request.path_params["name"]
-        if name not in ("autoflow.js","autoflow.css","dagre.min.js","dagre-LICENSE.txt","app.js","live.js","flow.js","flow.css","tools.js","studio.js","studio.css","rich.js","panels.js","marked.umd.js","Marked-LICENSE.txt","style.css","settings.js","floating-core.js","floating-dom.js","Floating-UI-LICENSE.txt"):
+        if name not in ("reading.js","reading.css","monitor.js","monitor.css","autoflow.js","autoflow.css","dagre.min.js","dagre-LICENSE.txt","app.js","live.js","flow.js","flow.css","tools.js","studio.js","studio.css","rich.js","panels.js","marked.umd.js","Marked-LICENSE.txt","style.css","settings.js","floating-core.js","floating-dom.js","Floating-UI-LICENSE.txt"):
             return Response(status_code=404)
         mime = {"css":"text/css","js":"text/javascript","txt":"text/plain"}
         return Response((UI/name).read_bytes(),media_type=mime[name.rsplit(".",1)[1]])
@@ -765,7 +809,7 @@ def create_app(settings, port):
                 elif op in {"save_connection", "activate", "remove_connection", "save_prefs"}:
                     live.publish("settings", "default")
                 return JSONResponse(result)
-        except FileInputError as exc:
+        except (FileInputError,ProviderParameterError) as exc:
             return JSONResponse({"error":str(exc)},400)
         except Exception:
             return JSONResponse({"error":"操作未完成，请检查文件、任务状态或服务配置。"},400)

@@ -6,8 +6,9 @@
 <link rel="icon" href="data:,"><title>Hybrid · 对话工作台</title>
 <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studio.css"><link rel="stylesheet" href="/flow.css"><link rel="stylesheet" href="/autoflow.css"><script defer src="/floating-core.js"></script><script defer src="/floating-dom.js"></script>
 <script defer src="/settings.js"></script><script defer src="/app.js"></script><script defer src="/marked.umd.js"></script>
-<script defer src="/rich.js"></script><script defer src="/panels.js"></script>
-<script defer src="/studio.js"></script><script defer src="/dagre.min.js"></script><script defer src="/flow.js"></script><script defer src="/autoflow.js"></script><script defer src="/tools.js"></script><script defer src="/live.js"></script>
+<link rel="stylesheet" href="/monitor.css"><link rel="stylesheet" href="/reading.css">
+<script defer src="/rich.js"></script><script defer src="/monitor.js"></script><script defer src="/panels.js"></script>
+<script defer src="/studio.js"></script><script defer src="/dagre.min.js"></script><script defer src="/flow.js"></script><script defer src="/autoflow.js"></script><script defer src="/tools.js"></script><script defer src="/reading.js"></script><script defer src="/live.js"></script>
 </head>
 <body>
 <aside id="side">
@@ -32,6 +33,7 @@
 <div id="shade"></div>
 <main>
 <header class="top"><button id="unfold" data-icon="sidebar" title="展开侧栏"></button>
+<div id="runIdentity" hidden role="status"><strong id="runModel"></strong><span id="runMode"></span></div>
 <button id="model"><span id="modelname">自动选择</span><i data-icon="down"></i></button>
 <button id="projectTitle" hidden></button><div class="grow"></div>
 <button id="followAI" type="button" aria-pressed="true"><span class="syncLight"></span><span id="followLabel">跟随 AI</span></button>
@@ -74,6 +76,9 @@
 </div>
 </div>
 <div id="contextRow">
+<button id="sendSettings" hidden type="button" aria-expanded="false" aria-controls="nextControls">下次发送设置<i data-icon="down"></i></button>
+<div id="nextControls" hidden></div>
+<button id="apiTune" type="button" hidden aria-label="设置推理强度与最大输出"></button>
 <button id="policy" aria-haspopup="menu" aria-expanded="false"></button>
 <button id="engine" data-icon="route" title="执行方式"></button><button id="autoPlan" data-icon="branch" aria-pressed="false" title="只填写总目标，自动拆解、分派和逐级审查">自动工作流</button><button id="tiered" data-icon="branch" aria-pressed="false" title="开启逐级审查">逐级审查</button><button id="assign" hidden>分工</button><button id="practice" hidden title="仅模拟首轮退回，便于查看返修过程" aria-pressed="false">演示退回</button><span id="length"></span>
 <button id="expandInput" data-icon="maximize" title="展开输入框" aria-label="展开输入框"></button>

@@ -13,12 +13,18 @@ from langgraph.types import interrupt
 from hybrid_agent.audit import AuditLogger
 from hybrid_agent import direct
 from hybrid_agent.capabilities import ProviderParameterError
+from hybrid_agent.receipts import ReceiptError
 from hybrid_agent.config import Settings
 from hybrid_agent.context_limits import guard_input, input_budget
 from hybrid_agent.crews.execution_crew import run_execution_crew
 from hybrid_agent.router import HybridRouter
-from hybrid_agent.state import AgentState, ExecutionArtifact, TierName
+from hybrid_agent.state import AgentState, ChatArtifact, ExecutionArtifact, TierName
 from hybrid_agent.telemetry import usage_update
+
+
+def _validated_artifact(raw):
+    schema = ChatArtifact if "answer" in raw else ExecutionArtifact
+    return schema.model_validate(raw)
 
 
 def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None):
@@ -113,7 +119,8 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
         task = state["task"]
         if state.get("file_context"):
             task += "\n\n" + state["file_context"]
-        current_model_key = state.get("current_model_key", "luna")
+        current_model_key = state.get("current_model_key") or router.pick_model(
+            profile=state.get("profile","experiment"),tier=state.get("current_tier","T1")).spec.key
         spec = router.models[current_model_key]
         budget = input_budget(spec.context_window)
         guarded = guard_input(
@@ -233,6 +240,18 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
                 err_msg = f"模型服务拒绝请求（HTTP {code or '额度或请求限制'}）。请核对 API 额度、频率和模型参数。"
             if isinstance(exc, ProviderParameterError):
                 err_msg, rejected = str(exc), True
+            extra={}
+            if isinstance(exc,ReceiptError):
+                err_msg,rejected=str(exc),True
+                extra["context"]={**state.get("context",{}),"receive_error":exc.meta,"unverified":exc.text}
+                receipt=exc.accounting(router,resolved.spec.key,state.get("effective_task") or state["task"])
+                if receipt:
+                    from types import SimpleNamespace
+                    totals=SimpleNamespace(tokens_in=receipt["incoming"],tokens_out=receipt["outgoing"],
+                                           est_cost_usd=receipt["cost"],usage_source=receipt["usage_source"])
+                    extra.update(usage_update(state,resolved.spec,totals,settings.context_warn_ratio))
+            elif isinstance(exc,TimeoutError):
+                err_msg,rejected="请求超时，结果未确认，请核对原记录再继续。",True
             audit.log(
                 run_id=state["run_id"],
                 thread_id=state["thread_id"],
@@ -241,9 +260,13 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
                 tier=resolved.spec.tier,
                 model=resolved.spec.key,
                 error=err_msg,
-                details={"retry_count": retry_count, "fallback_note": resolved.fallback_note},
+                tokens_in=extra.get("last_tokens_in",0),tokens_out=extra.get("last_tokens_out",0),
+                est_cost_usd=extra.get("last_cost_usd",0),
+                details={"retry_count": retry_count, "fallback_note": resolved.fallback_note,
+                         "receipt":extra.get("context",{}).get("receive_error")},
             )
             return {
+                **extra,
                 "step_count": step_count,
                 "current_tier": resolved.spec.tier,
                 "current_model_key": resolved.spec.key,
@@ -298,7 +321,7 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
         elif not raw_artifact:
             issues.append("CrewAI 节点未产出结构化 artifact。")
         else:
-            artifact = ExecutionArtifact.model_validate(raw_artifact)
+            artifact = _validated_artifact(raw_artifact)
             if artifact.confidence < settings.confidence_threshold and (state.get("current_tier") != "T3" or not state.get("context",{}).get("web_chat")):
                 issues.append(
                     f"置信度 {artifact.confidence:.2f} 低于门禁阈值 {settings.confidence_threshold:.2f}。"
@@ -408,12 +431,12 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
         }
 
     def finalize(state: AgentState) -> dict[str, Any]:
-        artifact = ExecutionArtifact.model_validate(state["artifact"])
+        artifact = _validated_artifact(state["artifact"])
         escalations = state.get("escalation_history") or []
         profile = "创作线" if state.get("profile") == "creative" else "实验线"
         guard = {"pass": "通过", "compressed": "已压缩", "warn": "预警"}.get(state.get("context_guard_action"), "未检查")
         lines = [
-            f"结论摘要: {artifact.summary}",
+            f"结论摘要: {artifact.summary}" if artifact.summary else "完整回复见正文。",
             f"业务线: {profile} | 最终档位: {artifact.used_tier}:{artifact.used_model_key} ({artifact.used_model})",
             f"置信度: {artifact.confidence:.2f} | 累计成本: ${float(state.get('total_cost_usd', 0.0)):.6f}",
             f"上下文守卫: {guard} ({state.get('context_guard_note', '')})",

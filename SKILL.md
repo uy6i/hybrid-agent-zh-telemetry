@@ -15,7 +15,7 @@ description: 在新建、移植或调试 LangGraph + CrewAI 智能体工作流�
 
 - 在仓库根目录运行 python start.py --web 可在本机 18765 端口体验模拟工作流。输入「总任务：」和目标，或点「自动工作流」。完整工作台按[安装说明](references/run.md)运行，默认端口 8765。
 - 只给总目标时，使用 Hybrid MCP 的 workflow_mock 并省略 steps。需要真实模型时须先获用户对外发和多次计费的明确授权，才可使用 workflow_live。通过 workflow_status 读取每个节点和版本，超时先检查原任务，避免重复提交。
-- 每个节点由上一级独立审查。退回原执行者修改一次并复审，仍有问题则停下等待协调。手动分派的 T3 成果等待 Codex 复核，最终人工验收由用户完成。保留原结果、审查意见和修改记录。详见 [MCP 说明](scripts/workflow/hybrid_mcp/README.md)。
+- 每个节点由上一级独立审查。退回原执行者修改一次并复审，仍有问题则停下等待协调。手动分派的 T3 成果等待 Codex 复核。已审的文字汇总直接交付。用双栏核对原稿和审查意见，切到三栏可按轮次查找记录。保留原结果、审查意见和修改记录。详见 [MCP 说明](scripts/workflow/hybrid_mcp/README.md)。
 
 ## 选择文件操作
 

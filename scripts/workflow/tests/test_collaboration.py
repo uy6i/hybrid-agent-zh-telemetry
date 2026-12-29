@@ -33,7 +33,7 @@ class FlowTests(unittest.TestCase):
     def api(self,op,**data):
         return self.d.handle(FormData({"op":op,"source":"web",**data}))
 
-    def run_flow(self,model="luna",**data):
+    def run_flow(self,model="sol",**data):
         return self.api("send",text="研究流程",collaboration="1",model=model,**data)
 
     def wait(self,job,states=None):
@@ -45,15 +45,16 @@ class FlowTests(unittest.TestCase):
         self.fail(str(r)[:400])
 
     def test_review_one_tier_only(self):
-        for key,reviewer in [("luna","opus"),("opus","fable"),("opus55","fable")]:
+        for key,reviewer in [("sol","opus"),("opus","fable"),("opus55","fable")]:
             job=self.run_flow(key)
             r=self.wait(job)
-            self.assertEqual(r["state"],"pending")
+            self.assertEqual(r["state"],"delivered")
             self.assertEqual([q["model"] for q in r["nodes"][0]["history"]],[key,reviewer])
             self.assertEqual(r["incoming"],640)
             with self.assertRaises(FileInputError):
                 self.api("approve",**job,version=r["version"],source="mcp")
-            self.api("approve",**job,version=r["version"])
+            with self.assertRaises(FileInputError):
+                self.api("approve",**job,version=r["version"])
             self.assertEqual(self.api("detail",room=job["room"])["turns"][0]["status"],"done")
             child=self.api("send",room=job["room"],text="继续")
             self.assertEqual(child["room"],job["room"])
@@ -71,7 +72,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(r["state"],"summary")
         self.api("flow_summary",**job,source="mcp",version=r["version"],text="结合审查意见")
         t=self.api("detail",room=job["room"])["turns"][0]
-        self.assertEqual((t["reply"],t["status"]),("结合审查意见","pending"))
+        self.assertEqual((t["reply"],t["status"]),("结合审查意见","done"))
 
     def test_rework_once_and_pause(self):
         def revise(router,key,prompt,review,stop):
@@ -82,17 +83,17 @@ class FlowTests(unittest.TestCase):
             run=self.wait(self.run_flow())
         self.assertEqual(run["state"],"attention")
         self.assertEqual(run["nodes"][0]["revision"],1)
-        self.assertEqual([e["model"] for e in run["nodes"][0]["history"]],["luna","opus","luna","opus"])
+        self.assertEqual([e["model"] for e in run["nodes"][0]["history"]],["sol","opus","sol","opus"])
         self.assertGreater(run["cost"],200)
 
     def test_unavailable_reviewer_cannot_self_review(self):
-        with patch.object(HybridRouter,"is_available",lambda router,key:(key=="luna","")):
+        with patch.object(HybridRouter,"is_available",lambda router,key:(key=="sol","")):
             job=self.run_flow()
             r=self.wait(job)
         self.assertEqual(r["state"],"blocked")
         self.assertEqual(len(r["nodes"][0]["history"]),1)
         self.api("flow_control",**job,version=r["version"],action="resume")
-        self.assertEqual(self.wait(job)["state"],"pending")
+        self.assertEqual(self.wait(job)["state"],"delivered")
 
     def test_early_validation(self):
         for args in [dict(steps='[{"task":"a","after":[1]},{"task":"b","after":[0]}]'),
@@ -102,7 +103,7 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(self.api("flow_list")["runs"])
 
     def test_parallel_dependency_and_selective_rerun(self):
-        steps=json.dumps([dict(model="luna",task="甲"),dict(model="opus",task="乙")])
+        steps=json.dumps([dict(model="sol",task="甲"),dict(model="opus",task="乙")])
         barrier=threading.Barrier(2)
         original=flows.invoke_model
         calls=[]
@@ -114,7 +115,7 @@ class FlowTests(unittest.TestCase):
         with patch.object(flows,"invoke_model",dispatch):
             job=self.run_flow(steps=steps,cross="1")
             r=self.wait(job)
-        self.assertEqual(r["state"],"pending")
+        self.assertEqual(r["state"],"delivered")
         self.assertTrue(any(x.count("前置成果")==2 for x in calls))
         self.api("flow_control",**job,action="reassign",node=0,model="opus",text="重做",version=r["version"])
         rerun=self.wait(job)
@@ -163,7 +164,7 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(rr["state"],"interrupted")
             cb.assert_not_called()
         self.api("flow_control",**job,version=rr["version"],action="resume")
-        self.assertEqual(self.wait(job)["state"],"pending")
+        self.assertEqual(self.wait(job)["state"],"delivered")
 
     def test_shared_notes_and_conflict(self):
         version=self.api("journal_write",kind="memory",value='[{"text":"共同决策"}]',version="0")["version"]
@@ -175,21 +176,21 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.api("journal")["items"]["memory"]["value"][0]["text"],"共同决策")
 
     def test_schedule_runs_once_and_waits_for_approval(self):
-        self.api("schedule_create",due=str(time.time()+30),mode="mock",model="luna",text="定时测试",
+        self.api("schedule_create",due=str(time.time()+30),mode="mock",model="sol",text="定时测试",
                  interval="3600",rounds="2",chain="1",collaboration="1")
-        with self.d.db:
+        with self.d.lock, self.d.db:
             self.d.db.execute("UPDATE hf_schedules SET due=0")
         self.d.journal.tick()
         self.d.journal.tick()
         row=self.api("schedule_list")["items"][0]
         self.assertEqual(row["completed"],1)
-        with self.d.db:
+        with self.d.lock, self.d.db:
             self.d.db.execute("UPDATE hf_schedules SET due=0")
         self.d.journal.tick()
         self.assertEqual(self.api("schedule_list")["items"][0]["state"],"blocked")
         self.assertEqual(len(self.api("flow_list")["runs"]),1)
         with self.assertRaises(FileInputError):
-            self.api("schedule_create",due=str(time.time()+20),mode="hybrid",model="luna",text="未授权")
+            self.api("schedule_create",due=str(time.time()+20),mode="hybrid",model="sol",text="未授权")
 
     def test_tool_and_project_boundaries(self):
         for cmd in ("ls ../","cat .env","python x.py","git push","pwd;whoami","cat ../outside.txt"):
@@ -284,7 +285,7 @@ class FlowTests(unittest.TestCase):
 
     def test_provider_output_discovery(self):
         r=HybridRouter(self.opts).pick_model(profile="experiment",tier="T2")
-        r=replace(r,spec=replace(r.spec,model="anthropic/test-v9"),api_key="fake",base_url="https://mock.invalid")
+        r=replace(r,spec=replace(r.spec,model="anthropic/test-v9",output=None),api_key="fake",base_url="https://mock.invalid")
         with patch("hybrid_agent.capabilities.httpx.get") as get:
             get.return_value.status_code=200
             get.return_value.json.return_value={"max_output_tokens":71321}

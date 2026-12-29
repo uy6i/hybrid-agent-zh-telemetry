@@ -114,7 +114,10 @@ const Hub=(()=>{
    for(const r of runs){
     const t=rooms.find(x=>x.id===r.room);
     option(r.goal.slice(0,110),(t?label(t):r.state)+' · '+new Date(r.updated*1000).toLocaleString(),'branch',()=>{
-     dialog.close();if(room!==r.room)openRoom(r.room);else Flow.open(turns.find(t=>t.id===r.id))
+     dialog.close();
+     if(room!==r.room){Team.focus(r.room,r.id,false);openRoom(r.room)}
+     else if(Team.current()?.id!==r.id)Team.select(r.id);
+     else Flow.open(Team.current())
     })
    }
   }catch(e){failure(e)}

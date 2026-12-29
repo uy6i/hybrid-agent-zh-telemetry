@@ -41,9 +41,31 @@ class Journal:
           WHERE state='dispatching';
         """)
 
-    def record(self,room):
-        with self.db:
-            self.db.execute("INSERT INTO hf_inbox(room,stamp) VALUES(?,?)",(room,time.time()))
+    def announce(self, project, room, external, event="start"):
+        """Publish accepted work from either adapter while the project lock is held."""
+        if external:
+            with self.db:
+                self.db.execute("INSERT INTO hf_inbox(room,stamp) VALUES(?,?)",(room,time.time()))
+        if self.d.notify:
+            self.d.notify(event, project, room, external)
+
+    def inbox(self, after):
+        # Each signal is saved under the same lock as the last turn in the room.
+        # Resolve it as of that stamp, even if the user has since sent a web reply.
+        query = """
+            SELECT i.seq, i.room, i.stamp, t.tid
+            FROM hf_inbox AS i
+            LEFT JOIN web_rooms AS r ON r.room=i.room
+            JOIN web_turns AS t ON t.rowid=(
+                SELECT rowid FROM web_turns
+                WHERE room=i.room AND created<=i.stamp
+                ORDER BY created DESC, rowid DESC LIMIT 1)
+            WHERE COALESCE(r.archived,0)=0
+        """
+        items = [dict(row) for row in self.db.execute(
+            query + " AND i.seq>? ORDER BY i.seq", (after,))]
+        latest = items[-1] if items else self.db.execute(query + " ORDER BY i.seq DESC LIMIT 1").fetchone()
+        return {"items": items, "latest": dict(latest) if latest else None}
 
     def all(self):
         return {k:dict(value=json.loads(v),version=n,updated=t) for k,n,v,t in
@@ -68,9 +90,7 @@ class Journal:
                                 (key,version+1,packed(value),time.time()))
             return dict(version=version+1)
         if op=="inbox":
-            seq=max(0,int(form.get("after",0)))
-            rows=self.db.execute("SELECT seq,room,stamp FROM hf_inbox WHERE seq>? ORDER BY seq",(seq,))
-            return {"items":[dict(x) for x in rows]}
+            return self.inbox(max(0,int(form.get("after",0))))
         if op=="schedule_list":
             return {"items":[dict(id=i,due=t,state=s,room=r,reason=why,**json.loads(d))
                 for i,d,t,s,r,why in self.db.execute("SELECT * FROM hf_schedules ORDER BY due")]}
@@ -126,6 +146,7 @@ class Journal:
                             raise FileInputError("上一轮未通过验收，请核对后恢复。")
                         task+="\n请基于上一轮已确认的成果继续研究，补充新证据并避免重复。\n上轮资料：\n"+last["reply"]
                     values=dict(op="send",source="schedule",text=task,revision=data["revision"],profile="experiment",
+                          confirm_chain="1" if data["chain"] and data["remaining"]>1 else "0",
                           project=project,mode=data["mode"],model=data["model"],history_mode="off",
                           collaboration="1" if data["collaboration"] else "0",auto_plan="1" if data.get("auto_plan") else "0",confirm_cost="确认真实调用")
                     job=self.d.send(FormData(values))

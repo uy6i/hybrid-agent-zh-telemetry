@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
+from .recap import Recap
 
 TierName = Literal["T1", "T2", "T3"]
 ProfileName = Literal["experiment", "creative"]
@@ -23,7 +24,7 @@ class RoutePlan(BaseModel):
     profile: ProfileName = "experiment"
     complexity: Literal["simple", "complex"] = "simple"
     initial_tier: TierName = "T1"
-    initial_model_key: str = "luna"
+    initial_model_key: str = "sol"
     tier_overrides: dict[str, str] = Field(default_factory=dict)
     reason: str = ""
     fallback_note: str = ""
@@ -38,11 +39,11 @@ class ExecutionArtifact(BaseModel):
     confidence: float = Field(..., ge=0.0, le=1.0)
     risks: list[str] = Field(default_factory=list)
     used_tier: TierName = "T1"
-    used_model_key: str = "luna"
+    used_model_key: str = "sol"
     used_model: str = "mock"
 
 
-class ChatArtifact(ExecutionArtifact):
+class ChatArtifact(Recap, ExecutionArtifact):
     answer: str = Field(..., min_length=1, description='直接给用户的完整答复，按需使用 Markdown')
 
 

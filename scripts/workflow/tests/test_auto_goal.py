@@ -50,7 +50,7 @@ class AutoGoals(unittest.TestCase):
         t=self.api("detail",room=job["room"])["turns"][-1]
         self.assertTrue(t["automatic_plan"])
         r=self.wait(job)
-        self.assertEqual(r["state"],"pending")
+        self.assertEqual(r["state"],"delivered")
         self.assertIn("模拟流程",r["summary"])
         self.assertEqual(r["nodes"][-1]["after"],[0,1])
         self.assertEqual([n["reviewer"] for n in r["nodes"]],["opus","fable","fable"])
@@ -59,15 +59,16 @@ class AutoGoals(unittest.TestCase):
         self.assertIn("checking",[e["phase"] for e in r["events"]])
         self.assertTrue(any(e["phase"]=="working" and e["revision"]==1 for e in r["events"]))
         self.assertNotIn("refs",r)
-        self.assertTrue(self.api("list")["rooms"][0]["status"]=="pending")
-        self.api("approve",version=r["version"],**job)
-        self.assertEqual(self.api("flow_get",**job)["state"],"done")
+        self.assertEqual(self.api("list")["rooms"][0]["status"],"done")
+        with self.assertRaises(FileInputError):
+            self.api("approve",version=r["version"],**job)
+        self.assertEqual(self.api("flow_get",**job)["state"],"delivered")
 
     def test_legacy_mcp_auto(self):
         job=self.api("send",source="mcp",mode="mock",text="/工作流 修复登录按钮并编写测试")
         self.assertIn("tid",job)
         r=self.wait(job)
-        self.assertEqual(r["state"],"pending")
+        self.assertEqual(r["state"],"delivered")
         self.assertEqual(r["nodes"][-1]["title"],"整合实现与测试")
         self.assertEqual(r["goal"],"修复登录按钮并编写测试")
         self.assertTrue(self.api("inbox")["items"])
@@ -90,7 +91,7 @@ class AutoGoals(unittest.TestCase):
         plan,_=planner.local_outline("写演讲稿")
         with patch.object(router,'is_available',return_value=(True,'')),patch.object(planner.direct,'stream_text',
                 return_value=(json.dumps(plan),dict(input_tokens=10,output_tokens=100))) as request:
-            p=planner.propose(router,dict(planning=dict(model="luna"),input="设计应用",refs="测试资料"),threading.Event())
+            p=planner.propose(router,dict(planning=dict(model="sol"),input="设计应用",refs="测试资料"),threading.Event())
             self.assertIn('设计应用',request.call_args.args[0])
             self.assertIn('测试资料',request.call_args.args[0])
             self.assertEqual(p[2:4],(10,100))
@@ -163,9 +164,37 @@ class AutoGoals(unittest.TestCase):
         with patch.object(planner.direct,"stream_text",transport):
             job=self.start(mode="hybrid",confirm_cost="确认真实调用")
             r=self.wait(job)
-        self.assertEqual((r["state"],r["summary"]),("pending","最终稿"))
+        self.assertEqual((r["state"],r["summary"]),("delivered","最终稿"))
         self.assertEqual(len(responses),7)
         self.assertIn("已经归纳的资料",responses[3][0])
         self.assertEqual(r["incoming"],210)
         self.assertEqual(r["outgoing"],70)
         self.assertEqual(r["nodes"][-1]["reviewer"],"fable")
+
+    def test_auto_same_request_summaries_for_all_tiers(self):
+        self.d.settings=replace_settings(self.opts,execution_mode="hybrid",openai_api_key="placeholder-a",anthropic_api_key="placeholder-b")
+        def transport(prompt,model,*args):
+            if "任务规划员" in prompt:
+                out=dict(steps=[dict(title="整理",task="整理问题",tier="T1",after=[]),
+                                dict(title="对比",task="形成对照",tier="T2",after=[0])],deliverable="编写报告")
+            elif "独立审查员" in prompt:
+                out=dict(result="pass",comments="已核对原文")
+            else:
+                out=dict(answer="最终报告全文" if "独立整合" in prompt else "执行原文")
+            out.update(title="回收成果",summary="本次摘要"+model.spec.key,
+                       key_findings=["发现一"],open_questions=["问题一"])
+            return json.dumps(out),dict(input_tokens=100,output_tokens=50)
+        with patch.object(planner.direct,"stream_text",side_effect=transport) as send:
+            ref=self.start(mode="hybrid",confirm_cost="确认真实调用")
+            run=self.wait(ref)
+            self.assertEqual(run["state"],"delivered")
+            self.assertEqual(send.call_count,7)
+            self.assertTrue(all("open_questions" in call.args[0] for call in send.call_args_list))
+        self.assertEqual(run["summary"],"最终报告全文")
+        self.assertEqual(run["final_recap"]["summary"],"本次摘要opus")
+        self.assertEqual(run["summary_by"],"opus")
+        rows=run["monitor"]["rows"]
+        self.assertEqual({row["tier"] for row in rows},{"T1","T2","T3"})
+        self.assertEqual(len(rows),7)
+        for row in rows:
+            self.assertEqual(row["recap"]["summary"],"本次摘要"+row["model"])

@@ -40,7 +40,7 @@
 .boardKind::before,.routeItem>span:before{content:"";display:inline-block;border-radius:50%;width:6px;height:6px;background:var(--phaseColor,var(--quiet));flex:none}
 .liveBoard,.routeItem,.wire{--phaseColor:var(--runLine)}
 .liveBoard:is([data-phase=running],[data-phase=summary]),.routeItem.active,.wire.forward{--phaseColor:var(--run)}
-.liveBoard:is([data-phase=checking],[data-phase=done]),.routeItem:is(.checking,.passed,.done),.wire.checking{--phaseColor:var(--review)}
+.liveBoard:is([data-phase=checking],[data-phase=done],[data-phase=delivered]),.routeItem:is(.checking,.passed,.done),.wire.checking{--phaseColor:var(--review)}
 .liveBoard:is([data-phase=revise],[data-phase=blocked],[data-phase=pending],[data-phase=attention],[data-phase=external]),.routeItem:is(.revise,.pending,.blocked,.external,.attention),.wire:is(.revise,.issue,.wait){--phaseColor:var(--retry)}
 .liveBoard.inReplay .boardKind{color:var(--run);font-weight:600}
 .boardMessage{padding:8px 16px 10px;gap:10px;font-size:14px;line-height:1.5}

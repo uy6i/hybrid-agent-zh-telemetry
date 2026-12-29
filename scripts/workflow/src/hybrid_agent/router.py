@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from hybrid_agent.config import Settings
+from hybrid_agent.capabilities import model_limits, output_for, validate_request
 from hybrid_agent.context_limits import estimate_tokens, input_budget
 from hybrid_agent.state import ProfileName, RoutePlan, TierName
 
@@ -47,13 +48,17 @@ class ModelSpec:
     enabled: bool
     notes: str = ""
     output: int | None = None
+    effort: str = ""
+    efforts: tuple[str,...] = ()
+    effort_outputs: dict | None = None
+    requested_output: int | None = None
 
 
 @dataclass(frozen=True)
 class ResolvedModel:
     spec: ModelSpec
     base_url: str
-    api_key: str
+    api_key: str = field(repr=False)
     fallback_note: str = ""
 
 
@@ -75,8 +80,10 @@ class HybridRouter:
                     price_out_per_1k=row["price_out"]/1000, context_window=row["window"],
                     context_cliff_tokens=row["cliff"], enabled=True, output=row.get("output"),
                 )
+                self.models[key]=model_limits(self.models[key],settings,row)
         else:
             self._load_config(settings.models_config_path)
+        validate_request(self)
 
     def _load_config(self, path: Path) -> None:
         if not path.exists():
@@ -98,6 +105,7 @@ class HybridRouter:
                 enabled=bool(item.get("enabled", True)),
                 notes=str(item.get("notes", "")), output=item.get("max_output_tokens"),
             )
+            self.models[key]=model_limits(self.models[key],self.settings,item)
 
     def is_available(self, model_key: str) -> tuple[bool, str]:
         spec = self.models.get(model_key)
@@ -179,8 +187,7 @@ class HybridRouter:
     def _build_resolved(self, spec: ModelSpec, fallback_note: str) -> ResolvedModel:
         if self.settings.web_provider:
             return ResolvedModel(spec, self.settings.web_provider["url"], self.settings.web_key, fallback_note)
-        base_url = self.settings.get_env_value(spec.base_url_env) if spec.base_url_env else ""
-        api_key = self.settings.get_env_value(spec.api_key_env) if spec.api_key_env else ""
+        base_url,api_key=self.settings.connection_pair(spec.base_url_env,spec.api_key_env)
         return ResolvedModel(spec=spec, base_url=base_url, api_key=api_key, fallback_note=fallback_note)
 
     def plan_initial(
@@ -257,6 +264,8 @@ class HybridRouter:
                     "price_out_1m": round(spec.price_out_per_1k * 1000, 2),
                     "context_window": spec.context_window, "input_budget": spec.context_window,  # legacy clients only
                     "context_cliff_tokens": spec.context_cliff_tokens,
+                    "effort":spec.effort,"efforts":list(spec.efforts),
+                    "max_output_tokens":output_for(spec),"effort_outputs":spec.effort_outputs,
                 }
             )
         return rows

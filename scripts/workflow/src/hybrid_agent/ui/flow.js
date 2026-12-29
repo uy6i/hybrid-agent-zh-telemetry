@@ -1,10 +1,10 @@
 'use strict';
 const Flow=(()=>{
- const names={running:'执行中',paused:'已暂停',blocked:'已阻塞',interrupted:'等待恢复',pending:'等待人工验收',summary:'等待 Codex 汇总',attention:'需要协调',done:'验收完成',cancelled:'已取消',external:'等待外部审查',queued:'等待执行',working:'执行中',review:'等待审查',checking:'审查中',passed:'审查通过',revise:'需要修订',pass:'通过',uncertain:'无法判断'};
+ const names={running:'执行中',paused:'已暂停',blocked:'已阻塞',interrupted:'等待恢复',pending:'等待定时续用确认',delivered:'已交付',summary:'等待 Codex 汇总',attention:'需要协调',done:'已交付',cancelled:'已取消',external:'等待外部审查',queued:'等待执行',working:'执行中',review:'等待审查',checking:'审查中',passed:'审查通过',revise:'需要修订',pass:'通过',uncertain:'无法判断'};
  const stateName=n=>n.state==='external'?'等待 '+n.reviewer+' 复核':names[n.state]||n.state;
  const coin=x=>'$'+(+x||0).toFixed(6);
  const clock=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
- const needs=t=>t?.engine==='flow'&&!['done','cancelled'].includes(t.flow_state);
+ const needs=t=>t?.engine==='flow'&&!['delivered','done','cancelled'].includes(t.flow_state);
  const checked=$('tiered'),config=$('assign'),auto=$('autoPlan'),practice=$('practice');
  let steps=[],cross=false,watch=null,serial=0;
  const automatic=()=>auto.getAttribute('aria-pressed')==='true';
@@ -35,7 +35,14 @@ const Flow=(()=>{
    $('input').placeholder='只写总目标，例如：为校园开放日设计半天的接待方案';
    $('footnote').textContent=mode==='mock'?'本机模拟拆解与审查 · 不调用真实模型':'自动规划、分派、审查和汇总会多次调用模型';
   }
-  if(needs(turns.at(-1))&&!busy)$('footnote').textContent=turns.at(-1).flow_label+' · 打开协作流程查看下一步'
+  if(needs(turns.at(-1))&&!busy)$('footnote').textContent=turns.at(-1).flow_label+' · 打开协作流程查看下一步';
+  const monitor=turns.at(-1)?.workflow?.monitor;
+  if(monitor?.blocked){
+   $('input').placeholder='请在执行明细或原 Codex 对话里选择';
+   const choice=monitor.choice?.value;
+   $('footnote').textContent=choice==='wait'?'已保留原进度 · 不会自动重试':choice==='codex'?
+     '选择了 Codex 接手 · 以本机回报为准':'外部流程受阻 · 点击执行明细查看原因'
+  }
  }
  checked.onclick=()=>{toggle(!selected());updateTools()};
  config.onclick=configure;
@@ -100,9 +107,11 @@ const Flow=(()=>{
  }
  function info(t,reply){
   const line=el('div','runNotice');
-  line.append(button(names[t.flow_state]||t.flow_label,'route',()=>open(t),'runTitle'),button('流程图','panel',()=>open(t)));
+  line.append(button(names[t.flow_state]||t.flow_label,'route',()=>open(t),'runTitle'));
+  if(t.workflow?.monitor)line.append(button('执行明细','activity',()=>{Panels.open('trace',t.id);$('deskBody').querySelector('.teamTab')?.click()}));
+  line.append(button('流程图','panel',()=>open(t)));
   reply.append(line);
-  if(!['pending','done','cancelled'].includes(t.flow_state)){
+  if(!['pending','delivered','done','cancelled'].includes(t.flow_state)){
    const summary=t.workflow?RouteMap.overview(t.workflow):'正在读取进度…';
    const caption=t.workflow?.nodes.length&&t.flow_state==='running'?'已按目标安排以下工作，点击可查看任务说明和审查意见。':summary;
    reply.append(el('div','liveNarration',caption))
@@ -129,7 +138,7 @@ const Flow=(()=>{
   if(selectedNode!=null&&!['running'].includes(run.state)){
    add('重跑','rerun','retry');add('改派','reassign','pen')
   }
-  if(run.state==='pending')bar.append(button('去验收','check',()=>{dialog.close();Panels.focusChat();Studio.jump(run.id,true)},'primary'));
+  if(run.state==='delivered')return bar;
   add('取消任务','cancel','close');
   wrap.append(bar);return bar
  }
@@ -157,7 +166,8 @@ const Flow=(()=>{
   }
   if(action==='pause')return apply();
   const msg=action==='cancel'?'取消后停止后续分派，保留已经产生的记录。':action==='rerun'?'重新执行这个节点及依赖它的后续节点，保留原版本。':'从保留的进度继续。请先确认上一次请求没有重复执行。';
-  if(confirm(msg+(paid?'\n将向真实模型发送任务，可能产生费用。':'')))await apply()
+  const draftHint=paid&&r.monitor?.rows.some(x=>x.failure?.draft_ref)?'\n执行明细中有待核对稿，可先查看。重新请求可能重复计费。':'';
+  if(confirm(msg+draftHint+(paid?'\n将向真实模型发送任务，可能产生费用。':'')))await apply()
  }
  async function sidebar(box,t,valid,pick){
   const r=t.workflow||await api('flow_get',{tid:t.id});
@@ -218,7 +228,7 @@ const Flow=(()=>{
    if(!s.standard){d.append(el('p','',RouteMap.overview(s.r)));strip(s.r,d)}return
   }
   if(s.activeKey==='start'||s.activeKey==='end'){
-   d.replaceChildren(el('small','',s.activeKey==='start'?'任务目标':'交付与验收'),el('h3','',s.r.goal));
+   d.replaceChildren(el('small','',s.activeKey==='start'?'任务目标':'交付结果'),el('h3','',s.r.goal));
    d.append(el('p','',stateName(s.r)));strip(s.r,d);
    if(s.activeKey==='start'&&s.r.planning){const p=s.r.planning;d.append(el('p','',(p.kind==='local'?'本地模拟规划':'规划模型 · '+p.model)+' · '+p.seconds+' s · '+fmt(p.incoming+p.outgoing)+' tokens'))}
    if(s.r.summary)showText(d,'汇总',s.r.summary);

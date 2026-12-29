@@ -1,0 +1,143 @@
+/* Keep the project drawer and the original tools reachable from both layouts. */
+body.reading #side{position:fixed;inset:0 auto 0 0;z-index:9;margin:0;transform:translateX(-100%);visibility:hidden}
+body.reading.open #side{transform:none;visibility:visible}
+body.reading.open #shade{display:block;position:fixed;inset:0;z-index:8;background:#0d132242}
+.reading #unfold{display:flex}
+.reading #feed{overflow:auto;display:flex;flex-direction:column;min-height:0}
+.reading #messages{width:100%;max-width:none;margin:0;padding:0;flex:1;min-height:304px;
+ display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.reading #latest{display:none}
+.reading #home{width:min(980px,calc(100% - 48px))}
+.reading #compose{padding:12px 15px 9px;border-radius:17px}
+.reading:not(.writing) #input{min-height:32px}
+.readTop,.readOptions,.readFoot,.readHeading,.readVersions,.readSwitch,.readPages,.readRail h3{
+ display:flex;align-items:center;gap:8px;flex:none;min-width:0}
+.readTop,.readOptions,.readFoot{padding:0 22px}
+.readTop{min-height:60px;justify-content:space-between}
+.readSwitch{gap:2px;background:var(--side);border:1px solid var(--line);border-radius:10px;padding:3px}
+.readSwitch button,.readVersions button,.readFoot button,.readIcon{font-size:13px;white-space:nowrap;
+ color:var(--sub);font-weight:500;gap:6px;padding:6px 10px;min-height:32px}
+.readSwitch button[aria-pressed=true]{background:var(--bg);color:var(--blue);font-weight:600;
+ box-shadow:0 1px 4px #14213c1a}
+.readSwitch svg,.readFoot button svg,.readRail h3 svg,.readIcon svg{width:16px;height:16px}
+.readTop select,.readOptions select,.readPages select{min-width:0;text-overflow:ellipsis;
+ border:0;border-radius:6px;color:var(--fg);font-size:13px;padding:6px 2px;min-height:32px}
+.readTop select:hover,.readOptions select:hover,.readPages select:hover{background:var(--hover)}
+.readTop .readRound{font-size:16px;font-weight:600;max-width:min(64%,660px)}
+.readOptions{gap:18px;min-height:38px;flex-wrap:wrap}
+.readOptions select{max-width:min(100%,330px);color:var(--sub)}
+.readVersions{gap:14px;flex-wrap:wrap}
+.readVersions button{padding:7px 2px 9px;font-weight:500;border-radius:0;border-bottom:2px solid transparent}
+.readVersions button[aria-pressed=true]{color:var(--blue);border-bottom-color:currentColor;font-weight:600}
+.readVersions button:hover{background:none;color:var(--blue)}
+.readTopics{display:flex;flex:none;align-items:center;gap:14px;overflow:auto;padding:4px 20px 7px;scrollbar-width:thin}
+.readTopics button{white-space:nowrap;flex:none;font-size:12px;color:var(--sub);padding:6px}
+.readTopics button[aria-pressed=true]{color:var(--blue);background:var(--tint)}
+.readGrid{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));min-height:0;
+ border-block:1px solid var(--line);grid-template-rows:minmax(0,1fr)}
+.readPane{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+.readAside{background:var(--side);border-left:1px solid var(--line)}
+.readHeading{font-size:13px;padding:13px clamp(15px,2.4cqw,32px) 7px;gap:10px}
+.readHeading strong{min-width:0;color:var(--blue);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.readAside .readHeading strong{color:var(--review)}
+.readRole,.readState{font-size:12px;color:var(--sub);white-space:nowrap}
+.readRole{padding-left:10px;border-left:1px solid var(--line)}
+.readHeading .readIcon{margin-left:auto}
+.readIcon,.readFoot .readIcon{padding:5px;min-width:32px}
+.readText,.readRail{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+ scrollbar-color:color-mix(in srgb,var(--sub) 36%,transparent) transparent;scrollbar-gutter:stable}
+.readText{flex:1;padding:5px clamp(15px,2.4cqw,32px) 26px;overflow-wrap:anywhere}
+.readText .reply{line-height:1.82;max-width:46em;margin-inline:auto}
+.readText .reply p{margin-bottom:14px}
+.readText .reply :is(h3,h4,h5){font-size:1.09em;line-height:1.55;margin:21px 0 8px}
+.readText .reply :is(h3,h4,h5):first-child{margin-top:0}
+.readText .reply h3{font-size:1.19em}
+.readPlain{white-space:pre-wrap;word-break:break-word}
+.readEmpty{color:var(--sub);font-size:14px}
+.readToggle{margin-left:auto;min-height:32px;flex:none;white-space:nowrap;padding:4px 9px;
+ font-size:13px;color:var(--blue);background:var(--tint);font-weight:550}
+.readHeading .readToggle+.readIcon{margin-left:0}
+.readHeading .readIcon{flex:none}
+.readBrief{padding-bottom:8px}
+.readText .reply .readBrief h3{margin:0 0 10px;font-size:1.22em;line-height:1.55}
+.readBrief b{display:block;margin:16px 0 4px;color:var(--blue);font-weight:600;font-size:13px}
+.readBrief b:first-child{margin-top:0}
+.readAside .readBrief b{color:var(--review)}
+.readBrief li::marker{color:var(--quiet)}
+.readText .reply .readBrief ul{padding-left:20px}
+@media(pointer:coarse){.readToggle{min-height:40px}}
+.readPages{justify-content:center;border-top:1px solid var(--line);padding:4px;gap:7px}
+.readPages select{color:var(--sub);background:transparent;font-variant-numeric:tabular-nums;font-size:12px}
+.readPages select option{background:var(--bg)}
+.readFoot{min-height:45px;font-size:12px;color:var(--sub);gap:3px}
+.readInfo{margin-right:auto;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums}
+.readFoot .readDetails{color:var(--blue)}
+#messages[data-layout=columns] .readGrid{grid-template-columns:clamp(166px,19%,236px) minmax(0,1fr) clamp(181px,22%,254px)}
+#messages[data-layout=columns] .readOptions{display:none}
+.readRail{display:flex;flex-direction:column;padding:0 9px 12px;gap:3px}
+.readRail h3{font-size:13px;padding:17px 10px 12px;margin:0;font-weight:550;color:var(--sub)}
+.readHistory{border-right:1px solid var(--line);background:var(--side)}
+.readSteps{border-left:1px solid var(--line)}
+.readRail button{display:grid;flex:none;grid-template-columns:minmax(0,1fr);align-content:center;
+ gap:4px;text-align:left;position:relative;padding:10px 11px;font-size:13px}
+.readRail button span,.readRail button small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.readRail button small{font-size:12px;color:var(--sub)}
+.readRail button[aria-pressed=true]{background:var(--tint);color:var(--blue);font-weight:600}
+.readRail button[aria-pressed=true] small{color:inherit;font-weight:400}
+.readSteps button{padding-left:28px}
+.readSteps button:before{content:"";position:absolute;left:10px;top:16px;width:8px;height:8px;
+ border-radius:50%;box-sizing:border-box;border:1.5px solid var(--quiet);background:var(--bg)}
+.readSteps button[aria-pressed=true]:before{background:var(--blue);border-color:var(--blue)}
+.readSteps button:not(:last-child):after{content:"";position:absolute;left:13px;top:28px;bottom:-15px;width:1px;background:var(--line)}
+@container chat (max-width:860px){
+ #messages[data-layout=columns] .readGrid{grid-template-columns:154px minmax(0,1fr) 180px}
+ .readRail{padding-inline:6px}
+ .readRail button{padding-right:7px}
+ .readTop,.readOptions,.readFoot{padding-inline:13px}
+ .readHeading{gap:6px}
+ .readRole{padding-left:6px}
+ .readText .codeTop{flex-wrap:wrap}
+ .readTop .readRound{max-width:55%;font-size:14px}
+ .reading #home{width:calc(100% - 26px)}
+}
+@container chat (max-width:720px){
+ #messages[data-layout=columns] .readGrid{grid-template-columns:minmax(0,1fr) 180px}
+ .readHistory{display:none}
+}
+@container chat (max-width:640px){
+ .readGrid{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr))}
+ .readAside{border-left:none;border-top:1px solid var(--line)}
+ #messages[data-layout=columns] .readGrid{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+ .readSteps{display:none}
+ #messages[data-layout=columns] .readOptions{display:flex}
+ .readTop{min-height:48px;gap:4px}
+ .readSwitch button{padding:6px 7px;font-size:12px;min-height:28px}
+ .readSwitch button i,.readFoot button:not(.readIcon) i{display:none}
+ .readTop .readRound{width:0;flex:1}
+ .readOptions{gap:5px;min-height:33px;flex-wrap:nowrap}
+ .readOptions select{padding-inline:0;font-size:12px;flex:1}
+ .readVersions{gap:8px;flex-wrap:nowrap}
+ .readVersions button{font-size:12px;padding:5px 0}
+ .readText{padding:2px 14px 16px}
+ .readHeading{padding:3px 9px 2px 14px}
+ .readHeading .readState{margin-left:4px}
+ .readPages{padding:0}
+ .readInfo span{display:none}
+ .readFoot{min-height:39px;gap:2px;padding-inline:9px}
+ .readFoot button{font-size:12px;padding-inline:5px}
+ .readFoot button.readIcon i{display:flex}
+ .readTopics{padding:0 10px 3px;gap:7px}
+ .reading #home{width:calc(100% - 20px)}
+ .reading #compose{padding:9px}
+ .reading:not(.writing) #input{min-height:28px}
+ .reading #messages{min-height:414px}
+}
+@media(min-width:701px) and (max-width:800px){
+ body.partition.reading .top{height:56px;padding-bottom:0}
+ body.reading #projectTitle:not([hidden]){position:static;transform:none;padding:4px 8px}
+}
+body.reading.monitorOnly #footnote:empty{display:none}
+@media(pointer:coarse){
+ .readIcon,.readFoot button,.readTop button,.readVersions button,.readPages button,.readOptions select,.readRound{min-height:40px}
+ .readIcon,.readFoot .readIcon{min-width:40px}
+}

@@ -8,6 +8,7 @@ from langgraph.types import Command
 
 from hybrid_agent.audit import AuditLogger
 from hybrid_agent.config import get_settings
+from hybrid_agent.capabilities import API_LEVELS, request_options
 from hybrid_agent.file_input import FileInputError, read_files
 from hybrid_agent.graph import build_graph
 from hybrid_agent.router import HybridRouter
@@ -81,8 +82,17 @@ def main() -> None:
     for name, title in [("review", "继续审批文件修改"), ("undo", "预览并撤销一次文件修改")]:
         sub.add_parser(name, help=title).add_argument("thread_id")
 
+    for command in (p_run,p_resume,edit):
+        command.add_argument("--effort",choices=("auto",*API_LEVELS),default="auto",help="本次 API 推理强度")
+        command.add_argument("--max-output-tokens",type=int,help="本次最大输出，留空使用模型声明值")
     args = parser.parse_args()
     settings = get_settings()
+    if hasattr(args,"effort"):
+        try:
+            settings=request_options(settings,args.effort,args.max_output_tokens,getattr(args,"model",""))
+            HybridRouter(settings)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     if args.command in {"edit", "review", "undo"}:
         from hybrid_agent.edit_cli import wizard
@@ -105,7 +115,8 @@ def main() -> None:
             print(
                 f"{row['tier']} | {row['key']:9s} | {row['model']:28s} | "
                 f"${row['price_in_1m']:4.2f}/${row['price_out_1m']:5.2f} | "
-                f"模型窗口={row['context_window']:,} tokens | 加价阈值={row['context_cliff_tokens']:7d} | {row['status_note']}"
+                f"模型窗口={row['context_window']:,} tokens | 加价阈值={row['context_cliff_tokens']:7d} | {row['status_note']} | "
+                f"推理={row['effort'] or '默认'} ({','.join(row['efforts'])}) | 最大输出={row['max_output_tokens'] or '未声明'}"
             )
         return
 

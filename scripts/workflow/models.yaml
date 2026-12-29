@@ -1,5 +1,5 @@
 # Hybrid Agent 三档 × 双线模型池配置
-# 以后增删模型、调单价、改默认路线，只改这个文件，不用碰 Python 代码。
+# 模型名、计价、窗口、推理档位和输出限制均为示例，接入前请按实际服务核对。
 #
 # enabled: false 表示当前还没配 API Key（保留入口，若被选中会自动降级/回退到同档可用模型）
 
@@ -7,7 +7,7 @@ profiles:
   experiment:
     description: "实验 / 推理 / 代码分析线"
     default_chain:
-      T1: luna
+      T1: sol
       T2: opus
       T3: fable
   creative:
@@ -19,23 +19,60 @@ profiles:
 
 models:
   # -------- T1 日常轻量档 --------
+  sol:
+    tier: T1
+    provider: openai
+    model: openai/gpt-6.2-sol
+    effort: medium
+    efforts: [low, medium, high, xhigh, max]
+    max_output_tokens: 128000
+    base_url_env: OPENAI_BASE_URL
+    api_key_env: OPENAI_API_KEY
+    price_in_per_1k: 0.00200   # 示例估算价 $2 / 1M，实际按接入商分组结算
+    price_out_per_1k: 0.01000  # 示例估算价 $10 / 1M，实际按接入商分组结算
+    context_window: 1050000
+    context_cliff_tokens: 272000  # 长上下文费用提醒阈值示例
+    enabled: true
+    notes: "GPT-6.2 Sol，T1 默认示例。请核对服务商支持的模型 ID"
+
+  terra:
+    tier: T1
+    provider: openai
+    model: openai/gpt-6.1-terra
+    effort: medium
+    efforts: [none, low, medium, high, xhigh, max]
+    max_output_tokens: 128000
+    base_url_env: OPENAI_BASE_URL
+    api_key_env: OPENAI_API_KEY
+    price_in_per_1k: 0.00100   # 示例估算价 $1 / 1M，实际按接入商分组结算
+    price_out_per_1k: 0.00500  # 示例估算价 $5 / 1M，实际按接入商分组结算
+    context_window: 1050000
+    context_cliff_tokens: 272000  # 长上下文费用提醒阈值示例
+    enabled: false
+    notes: "原 GPT-6.1 Terra 路由已停用，保留历史型号"
+
   luna:
     tier: T1
     provider: openai
     model: openai/gpt-6-luna
+    effort: medium
+    efforts: [none, low, medium, high, xhigh, max]
+    max_output_tokens: 128000
     base_url_env: OPENAI_BASE_URL
     api_key_env: OPENAI_API_KEY
     price_in_per_1k: 0.00010   # $0.10 / 1M
     price_out_per_1k: 0.00050  # $0.50 / 1M
     context_window: 1050000
-    context_cliff_tokens: 272000  # 超过 272K 会触发 OpenAI 长上下文加价
-    enabled: true
-    notes: "平时主力：分类、摘要、草稿、简单分析"
+    context_cliff_tokens: 272000  # 长上下文费用提醒阈值示例
+    enabled: false
+    notes: "旧 Luna 路由停用，仅保留历史型号"
 
   hydrogen:
     tier: T1
     provider: gemini
     model: gemini/gemini-4-hydrogen
+    efforts: [low, medium, high, xhigh]
+    max_output_tokens: 65536
     base_url_env: GEMINI_BASE_URL
     api_key_env: GEMINI_API_KEY
     price_in_per_1k: 0.00150   # $1.50 / 1M
@@ -50,6 +87,9 @@ models:
     tier: T2
     provider: anthropic
     model: anthropic/claude-opus-5-6
+    effort: medium
+    efforts: [low, medium, high, xhigh, max]
+    max_output_tokens: 128000
     base_url_env: ANTHROPIC_BASE_URL
     api_key_env: ANTHROPIC_API_KEY
     price_in_per_1k: 0.00400   # $4.00 / 1M
@@ -63,6 +103,9 @@ models:
     tier: T2
     provider: anthropic
     model: anthropic/claude-opus-5-5
+    effort: medium
+    efforts: [low, medium, high, xhigh, max]
+    max_output_tokens: 128000
     base_url_env: ANTHROPIC_BASE_URL
     api_key_env: ANTHROPIC_API_KEY
     price_in_per_1k: 0.00400   # $4.00 / 1M
@@ -76,6 +119,8 @@ models:
     tier: T2
     provider: gemini
     model: gemini/gemini-4-neon
+    efforts: [low, medium, high, xhigh]
+    max_output_tokens: 65536
     base_url_env: GEMINI_BASE_URL
     api_key_env: GEMINI_API_KEY
     price_in_per_1k: 0.00300   # $3.00 / 1M
@@ -90,6 +135,9 @@ models:
     tier: T3
     provider: anthropic
     model: anthropic/claude-fable-5-2
+    effort: high
+    efforts: [low, medium, high, xhigh, max]
+    max_output_tokens: 128000
     base_url_env: ANTHROPIC_BASE_URL
     api_key_env: ANTHROPIC_API_KEY
     price_in_per_1k: 0.00800   # $8.00 / 1M
@@ -103,6 +151,8 @@ models:
     tier: T3
     provider: gemini
     model: gemini/gemini-4-carbon
+    efforts: [low, medium, high]
+    max_output_tokens: 65536
     base_url_env: GEMINI_BASE_URL
     api_key_env: GEMINI_API_KEY
     price_in_per_1k: 0.00400   # $4.00 / 1M

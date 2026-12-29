@@ -1,0 +1,69 @@
+.liveBoard{container:board / inline-size}
+#runIdentity{min-width:0;padding-inline:8px;line-height:1.4}
+#runIdentity>*{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#runModel{font-size:15px;font-weight:600}
+#runMode{font-size:12px;color:var(--sub)}
+#runIdentity[data-mode=hybrid] #runMode{color:var(--review)}
+#sendSettings,#nextControls button{font-size:12px;padding:6px;gap:4px;color:var(--sub)}
+#sendSettings[aria-expanded=true]{color:var(--blue)}
+#sendSettings[aria-expanded=true] i{transform:rotate(180deg)}
+#sendSettings:disabled{opacity:1;color:var(--sub)}
+#sendSettings:disabled i{display:none}
+#nextControls:not([hidden]){display:contents}
+#nextControls #model{max-width:50%;font-weight:500}
+.monitorOnly #contextRow>button:not(#sendSettings,#expandInput){display:none}
+@container chat (max-width:480px){
+ #runIdentity{padding-inline:4px}
+ #runModel{font-size:14px}
+ #runMode{font-size:11px}
+}
+.liveBoard .boardTeam{min-height:0;flex:1 1 0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+ padding:0 14px 12px;border-block:1px solid var(--line);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.boardEvent time{white-space:nowrap}
+.boardTeam :is(.teamSummary,.teamLine,.teamEmpty,.teamChoose){display:flex;gap:8px;align-items:center}
+.teamSummary,.teamEmpty{justify-content:space-between}
+.teamSummary{padding:12px 0;color:var(--inkSub);font-size:12px}
+.teamSummary strong{color:var(--fg);font-weight:600}
+.teamGate{background:color-mix(in srgb,var(--retry) 7%,var(--bg));border-left:3px solid var(--retry);padding:10px 12px;margin-bottom:10px;border-radius:0 8px 8px 0}
+.teamHint,.teamFoot,.teamEmpty span{font-size:12px;color:var(--inkSub);line-height:1.55}
+.teamHint{margin-top:3px}
+.teamChoose{margin-top:9px;margin-bottom:7px;flex-wrap:wrap}
+.liveBoard .teamChoose button{border:1px solid var(--line);background:var(--bg);min-height:36px;color:var(--fg);flex:1}
+.liveBoard .teamChoose button:is(:hover,[aria-pressed=true]){color:var(--blue);background:var(--tint);border-color:currentColor;opacity:1}
+.teamLane{border-top:1px solid var(--line)}
+.teamEmpty,.teamLane summary{padding-block:11px}
+.teamLane summary{cursor:pointer;list-style:none;position:relative;padding-right:17px}
+.teamLane summary::-webkit-details-marker{display:none}
+.teamLane summary:after{content:'';position:absolute;right:4px;top:18px;width:6px;height:6px;transform:rotate(-45deg);border:solid var(--sub);border-width:0 1.5px 1.5px 0}
+.teamLane[open] summary:after{transform:rotate(45deg)}
+.teamLane summary:hover .teamLine strong{color:var(--blue)}
+.teamLine strong,.teamGate strong,.teamEmpty strong{font-weight:600;color:var(--fg)}
+.teamLine .teamState{font-size:12px;white-space:nowrap;margin-left:auto}
+.teamLane[data-status=failed]>summary .teamState,.teamItem[data-status=failed] .teamState,.teamError{color:var(--retry)}
+.teamError{font-size:12px;margin-top:4px;display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.teamLane:is([data-status=returned],[data-status=done])>summary .teamState{color:var(--review)}
+.teamLane:is([data-status=running],[data-status=working])>summary .teamState{color:var(--run)}
+.teamItem{border-top:1px dashed var(--line);padding:10px 0 14px 10px}
+.teamItem .teamLine{font-size:12px;flex-wrap:wrap;gap:5px}
+.teamItem time{color:var(--sub);white-space:nowrap}
+.teamConfig{flex-basis:100%;color:var(--inkSub)}
+#contextRow{flex-wrap:wrap}
+#contextRow #apiTune{font-size:12px;padding-inline:6px;color:var(--blue)}
+.effortHint{color:var(--sub);line-height:1.6;overflow-wrap:anywhere}
+.limitTable{display:grid;gap:7px 14px;grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}
+.limitTable label{font-variant-numeric:tabular-nums}
+#body .limitTable input{font-size:13px}
+.teamTask,.teamOutput{white-space:pre-wrap;line-height:1.6;margin:7px 0}
+.teamOutput{background:var(--side);border-radius:6px;padding:8px 10px}
+.unverifiedDraft>summary{color:var(--blue);font-weight:600;min-height:42px}
+.unverifiedDraft pre.teamOutput{font:inherit;overflow-wrap:anywhere;white-space:pre-wrap;user-select:text}
+.teamFoot{border-top:1px solid var(--line);padding-top:10px;margin:0}
+.liveBoard .boardToolbar{justify-content:space-between}
+.liveBoard .boardTabs button{padding-inline:7px;min-height:34px}
+@container board (max-width:402px){.boardLegend{display:none}}
+@container board (max-width:355px){.liveBoard .boardNav{padding-inline:9px;gap:2px}.liveBoard .boardNav button{padding-inline:4px}.boardFooter{flex-wrap:wrap}}
+.phoneBoard:not(.folded):not(.inReplay) .boardToolbar{display:flex;padding:2px 10px 5px}
+.phoneBoard.folded :is(.boardLog,.boardTeam){display:none}
+.phoneBoard:not(.folded):has(.boardTeam:not([hidden])){height:min(59dvh,580px)}
+@media(max-width:759px){.boardTeam .teamChoose button,.liveBoard .boardTabs button{min-height:40px}.boardLegend{display:none}}
+@media(max-height:560px){.phoneBoard:not(.folded){height:48dvh}.phoneBoard:not(.folded):has(.boardTeam:not([hidden])){height:53dvh}.liveBoard .boardToolbar{padding-block:2px}}
