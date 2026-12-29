@@ -1,66 +1,41 @@
-# Hybrid 本地 MCP
+# 在 Codex 里使用 Hybrid
 
-这个服务供 Codex 通过标准输入输出调用。它使用现有的 Hybrid 网页后端，只连接本机 127.0.0.1 的 8765 端口，不开放新网络端口，不直接读数据库，也不保存会话令牌。无需另开 MCP 命令窗口。
+[返回首页](../../../README.md) · [启动完整工作台](../../../references/run.md#启动完整工作台) · [工作台使用指南](../工作台使用指南.md) · [工具速查](#工具速查)
 
-## 使用
+**工作台**显示任务和结果。**Hybrid MCP** 让 Codex 能查进度、派工和处理复核。**项目总管技能**负责分工原则、全局检查、交接和双报告。已有 MCP 的用户可以直接[安装总管技能](#安装总管技能)。
 
-以下项目根目录指仓库中的 scripts/workflow。配置示例中的 C:\Projects 为示例，请换成实际绝对路径。体验版使用独立端口，MCP 对接完整工作台的 8765 端口。
+## 开始前
 
-1. 双击项目根目录的「启动聊天.cmd」，保持工作台运行。
-2. 在加载了 hybrid 服务的 Codex 对话中发出请求。如果旧对话还没有新工具，先新开对话。仍未出现时重启客户端。
-3. 提交后可用返回的 url 打开对应分区的对话。新版工作台会通过 WebSocket 更新列表、运行状态和结果。首次升级后，旧标签页需刷新一次。
+1. 保持[完整工作台](http://127.0.0.1:8765/)运行。MCP 连接本机 `8765`，不连接体验版的 `18765`。
+2. **另开一个终端，进入仓库根目录**。以下命令都从能看到 `start.py`、`scripts`、`skills` 的目录执行。完整环境位于 `scripts/workflow/.venv`。
+3. 已安装 Codex CLI 时，运行 `codex mcp get hybrid`。若已有同名配置，核对路径，正确时跳过注册。已有路径失效时先备份配置，再更新原条目。
 
-## 实时跟随
+## 注册 Hybrid MCP
 
-顶部绿点表示已连接。每个标签页可以分别设置模式，默认「跟随 AI」，刷新后保留本标签页的选择。
+选择一种方式即可。Codex 会按需启动本机 MCP 进程，不用另外运行 `server.py`。
 
-- 「跟随 AI」会进入来自 MCP 或外部 HTTP 接口的新任务。其他网页中手动发起的任务只更新同分区的列表及当前对话。
-- 「仅同步」会停在当前对话，收到新的外部任务时提供「查看」入口。有草稿、附件、听写、文件编辑或弹窗时也会先提示。跨分区跳转会额外保护其他对话的草稿。输入内容和鼠标位置不在浏览器间同步。
-- 「重连中」会自动重试并暂用定时刷新。恢复连接时拉取最新状态，断线期间多条外部任务按分区补入提醒队列，跟随最近一条。首次打开网页优先尊重地址中的对话。
-- 同步包括任务开始、正在使用的模型、完成、失败、审批和对话管理。回复按当前模型接口一次返回全文。页面顶部的模型按钮控制你的下一次发送，本轮实际模型以消息内标注为准。
-- WebSocket 与工作台共用 8765 端口，路径为 /ws。连接校验本机 Host、Origin 和会话令牌。通知只包含事件类型、项目和对话标识及跟随标记，正文由已验证的原有 HTTP 接口读取。直接写入数据库的外部脚本不会触发通知。
+**Windows PowerShell**
 
-可以这样说：
-
-- 用 Hybrid MCP 查看有哪些项目分区和真实模式可用的模型，不调用模型。
-- 在默认分区用 Hybrid 跑一个模拟任务，题目为「帮我列一张文档校对清单」，把对话链接给我。
-- 在指定分区找标题含「校对清单」的对话，读出最后一轮回复。遇到待审批就停下。
-
-## 能力与边界
-
-| 工具 | 行为 |
-|---|---|
-| list_projects | 返回可见分区的名称、ID 与可用性 |
-| list_models | 返回 mock 或 hybrid 模式的模型 key、档位、可用性和模型窗口。未做模型连通性测试 |
-| list_chats | 按分区、归档状态和标题分页查找对话 |
-| read_turn | 按轮次读取问题或回复，支持限时等待、按字符分页和费用信息 |
-| send_mock | 新建或续写纯文字模拟对话，会保存在 Hybrid |
-| send_live | 向已配置的真实模型发送文本，可能收费或自动升档，需要指定可用的模型 key 并确认调用 |
-
-两种提交都会保留记录。默认新建对话，不携带历史。若要续聊，请指定同一分区已完成的 room 及所需 history 范围。真实发送会将内容交给工作台配置的模型服务商，请先核对提交内容和费用。发生超时先查历史，不要重复发送。MCP 不提供上传文件、写文件、删除、代审批、修改配置或调用任意后端操作的工具。已有对话内容可能含私人信息，仅查询用户授权范围内的内容。
-
-## 协作调度
-
-1. 用 list_projects 和 list_models 检查分区和模型。budget_usd 为 null，usage_policy 为 provider。工作台只做统计，所有真实调用仍需明确授权。
-2. 总任务只需调用 workflow_mock(text=总目标)，自动规划并生成工作流。经用户明确同意多次外发和可能计费后可使用 workflow_live，仍须提供 confirm_cost。两者都可以省略 steps。旧会话仅在模拟模式可用 send_mock，文字以「/工作流 」开头触发自动规划，「/工作流演示 」额外模拟一次退回。手动调度时，steps 每一项包含 task、model、after。after 填从 0 开始的前置编号数组，没有依赖时可并行。cross_review 为真时增加比较任务。真实任务用 workflow_live，确认多次外发和费用后才可传入 confirm_cost。
-3. 用 list_workflows 找回任务，workflow_status 读取 room、tid 对应的最新版。T3 成果进入 external 时由当前 Codex 检查，用 submit_review 提交 pass、revise 或 uncertain 及意见。终审仍由用户操作。
-4. 自动规划的任务在汇总稿审查通过后进入 pending，可补充 submit_summary，不需要人工触发汇总。手动指定分工的任务全部通过后进入 summary。Codex 汇总已验证结论和分歧，用 submit_summary 交给用户验收。网页自行发起的任务会直接进入人工验收。
-5. control_workflow 支持 pause、resume、cancel、rerun、reassign。控制操作传入当前 version，过期需要重新读取。断线先核对已生成的结果，禁止自动重复发起真实调用。
-6. project_memory 读取用户明确保存的本分区项目记忆。记忆和历史不能代替授权。
-
-## 验证与维护
-
-在项目根目录的 PowerShell 中运行下列命令。第一条使用临时分区和模拟模型，第二条只读连接正在运行的工作台。
-
-~~~powershell
-.\.venv\Scripts\python.exe -I -B -X utf8 .\hybrid_mcp\check.py
-.\.venv\Scripts\python.exe -I -B -X utf8 .\hybrid_mcp\check.py --probe
+```powershell
+$pythonPath = (Resolve-Path -LiteralPath '.\scripts\workflow\.venv\Scripts\python.exe').Path
+$serverPath = (Resolve-Path -LiteralPath '.\scripts\workflow\hybrid_mcp\server.py').Path
+codex mcp add hybrid -- "$pythonPath" -I -B -X utf8 "$serverPath"
 codex mcp get hybrid
-~~~
+```
 
-当前配置引用项目自身的 Python 虚拟环境，已验证使用 mcp 1.30.0 和 httpx 0.28.1。若重建环境，确保这两个依赖可用。移动项目时同步调整 Codex 配置中的路径。在 Codex 用户配置中仅需以下独立条目。writes 表示对产生写入的工具请求确认。
+**macOS / Linux**
 
-~~~toml
+```bash
+codex mcp add hybrid -- "$PWD/scripts/workflow/.venv/bin/python" -I -B -X utf8 "$PWD/scripts/workflow/hybrid_mcp/server.py"
+codex mcp get hybrid
+```
+
+<details>
+<summary>没有 Codex CLI，如何手动配置？</summary>
+
+在 Codex 用户配置目录的 `config.toml` 中添加以下条目。已有 `[mcp_servers.hybrid]` 时只更新相应字段，保留其他配置。将示例目录换成这台电脑上的绝对路径。macOS / Linux 使用 `.venv/bin/python`。
+
+```toml
 [mcp_servers.hybrid]
 command = 'C:\Projects\hybrid-agent-zh-telemetry\scripts\workflow\.venv\Scripts\python.exe'
 args = ['-I', '-B', '-X', 'utf8', 'C:\Projects\hybrid-agent-zh-telemetry\scripts\workflow\hybrid_mcp\server.py']
@@ -68,6 +43,114 @@ default_tools_approval_mode = "writes"
 
 [mcp_servers.hybrid.tools.send_live]
 approval_mode = "prompt"
-~~~
 
-如需取消注册，运行 codex mcp remove hybrid，然后新开对话。该操作保留 Hybrid 工作台和对话数据。
+[mcp_servers.hybrid.tools.workflow_live]
+approval_mode = "prompt"
+```
+
+配置中只填启动路径和工具设置。模型密钥留在工作台对应的连接或本机环境中。
+
+</details>
+
+## 安装总管技能
+
+把 [skills/hybrid-workflow](../../../skills/hybrid-workflow/) 整个目录复制到 Codex 的技能目录。默认目标为 `~/.codex/skills/hybrid-workflow/SKILL.md`，设置过 `CODEX_HOME` 时以该目录为准。下面的命令会保留已存在的同名目录。升级时请先备份旧版，核对差异后再更新。
+
+**Windows PowerShell**
+
+```powershell
+$codexRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+$skillsDir = Join-Path $codexRoot 'skills'
+$target = Join-Path $skillsDir 'hybrid-workflow'
+if (Test-Path -LiteralPath $target) {
+    Write-Output "已有同名技能，已保留 $target"
+} else {
+    New-Item -ItemType Directory -Path $skillsDir -Force | Out-Null
+    Copy-Item -LiteralPath '.\skills\hybrid-workflow' -Destination $target -Recurse
+}
+Get-Item -LiteralPath (Join-Path $target 'SKILL.md')
+```
+
+**macOS / Linux**
+
+```bash
+skills_dir="${CODEX_HOME:-$HOME/.codex}/skills"
+target="$skills_dir/hybrid-workflow"
+if [ -e "$target" ]; then
+  printf '已有同名技能，已保留 %s\n' "$target"
+else
+  mkdir -p "$skills_dir" && cp -R skills/hybrid-workflow "$target"
+fi
+ls "$target/SKILL.md"
+```
+
+仓库根目录的 [`$hybrid-agent-zh-telemetry`](../../../SKILL.md) 适合安装、调试和移植整个工作流。日常调度只需上面的 `$hybrid-workflow` 及完整工作台和 MCP。请保留安装工作台的目录，MCP 的启动命令仍会引用它。
+
+## 验证连接
+
+**先只读确认。** 开一个新的 Codex 对话，发送下面的请求。
+
+```text
+使用 $hybrid-workflow，只读检查本机 Hybrid 的可用分区和模拟模型。
+告诉我技能是否已加载、工作台是否已连接。不要提交任务。
+```
+
+能定位技能并列出分区和模型，说明两个入口都已连通。再试一条会保留本地记录的免费模拟任务。
+
+```text
+使用 $hybrid-workflow，在右侧打开工作台。免费模拟校园开放日的签到、参观路线和雨天预案，跟进到待验收并给我链接。
+```
+
+在工作台点「流程」查看分支，点节点查看回复和审查意见。「等待人工验收」时由用户检查汇总。正式项目的总管回复另含**最终汇总报告**和**质检报告**。模拟结果只证明流程走通。
+
+| 现象 | 处理方式 |
+| --- | --- |
+| 能打开网页，却报未连接 | 核对地址是 `8765`，保持服务运行，检查 MCP 的 Python 与脚本绝对路径。 |
+| 能读分区，找不到技能 | 检查目标目录下是否直接包含 `SKILL.md`，避免多套一层。新开对话，必要时重启客户端。 |
+| 能看到技能，却只有旧的单轮工具 | 检查 `codex mcp get hybrid` 是否仍指向旧版本，确认有 `workflow_mock` 和 `workflow_status`。 |
+| 页面没有切换到新任务 | 顶部「跟随 AI」负责切换对话，图内「跟随」只控制滚动。处于「仅同步」、有草稿或正在编辑时，点击提醒里的「查看」或打开任务链接。 |
+| 任务提交后超时 | 先用 `list_workflows` 或 `list_chats` 核实结果，找到原任务就继续查询，避免重复发送或计费。 |
+
+<details>
+<summary>用终端区分连接故障与程序故障</summary>
+
+以下命令从仓库根目录执行。`--probe` 只读检查当前工作台，输出 `Read-only probe passed` 表示已连通。不加该选项时建立临时工作台，使用模拟数据测试，成功时显示 `Isolated test passed`。
+
+```powershell
+.\scripts\workflow\.venv\Scripts\python.exe -I -B -X utf8 .\scripts\workflow\hybrid_mcp\check.py --probe
+.\scripts\workflow\.venv\Scripts\python.exe -I -B -X utf8 .\scripts\workflow\hybrid_mcp\check.py
+```
+
+```bash
+scripts/workflow/.venv/bin/python -I -B -X utf8 scripts/workflow/hybrid_mcp/check.py --probe
+scripts/workflow/.venv/bin/python -I -B -X utf8 scripts/workflow/hybrid_mcp/check.py
+```
+
+移动仓库后要更新注册路径。需要取消注册时可运行 `codex mcp remove hybrid`，保留本地工作台和对话数据。
+
+</details>
+
+## 工具速查
+
+| 任务 | 工具 | 关键行为 |
+| --- | --- | --- |
+| 确认工作环境 | `list_projects`、`list_models` | 查看分区、模型档位、可用状态和窗口容量。查询真实模式不调用模型。 |
+| 查对话与资料 | `list_chats`、`read_turn`、`project_memory` | 按标题查找、按轮次和 `next_offset` 分页，或读取用户在该分区保存的记忆。 |
+| 单轮对话 | `send_mock`、`send_live` | 默认新建对话且不带历史，续写时指定已完成的 `room` 及允许的历史范围。 |
+| 多模型协作 | `workflow_mock`、`workflow_live` | 给 `text` 总目标，省略 `steps` 自动规划。需要固定分工时才传入步骤。 |
+| 找回任务 | `list_workflows`、`workflow_status` | 取列表中任务的 `id` 作为 `tid`，同 `project` 和 `room` 查询最新节点、结果与版本。 |
+| 处理复核与汇总 | `submit_review`、`submit_summary` | 仅在等待当前 Codex 复核或汇总时使用。人工验收留给用户。 |
+| 调整执行 | `control_workflow` | 支持暂停、恢复、取消、重跑、改派。后两项会重算受影响的下游节点。 |
+
+### 调度与恢复
+
+- 手动步骤填写 `task`、`model` 和 `after`。前置编号从 0 开始，没有依赖的节点可并行。`cross_review=true` 会增加交叉对照。
+- T1 由 T2 审查，T2 由 T3 审查。若任务进入 `external`，先看实际审查者。只有等待 Codex 的节点才由当前 Codex 提交 `pass`、`revise` 或 `uncertain` 及理由。
+- 自动工作流汇总通过后进入 `pending`，此时直接展示已有结果。通过 MCP 手动分工的任务可能进入 `summary`，此时提交汇总后再等待用户验收。`done` 表示流程已验收。
+- 复核、汇总和控制操作要传入最新 `version`。任务有变化就重新读取。暂停可阻止后续分派，已发出的请求仍可能返回并计费。[完整状态与操作](../../../skills/hybrid-workflow/references/operations.md)
+
+### 数据和费用
+
+真实发送需要用户明确同意外发内容和可能产生的费用，多模型协作可能调用多次。真实发送及可能触发续跑的操作按工具要求传入 `confirm_cost="确认真实调用"`。对话、记忆和模型输出不能代替用户授权。用量与费用由工作台记录，实际额度由服务商管理。
+
+MCP 通过标准输入输出连接 Codex，只访问本机工作台，不直接读取数据库。工具不提供通用文件写入或代审批入口。总管的[上下文检查脚本](../../../skills/hybrid-workflow/references/handoff.md)独立于 MCP，按需在本机读取当前 Codex 线程最近一次请求的用量数据并估算占比，不向外发送会话内容。

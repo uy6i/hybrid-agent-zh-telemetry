@@ -1,6 +1,11 @@
 # 只读附件与审批编辑
 
-先按[运行说明](run.md)安装，在 `scripts/workflow` 下操作。练习时保持 mock，使用随附的[示例章节](../scripts/workflow/workspace/sample.md)。mock 只演示流程和本地替换，不会生成真实润色稿。
+[返回首页](../README.md) · [工作台操作](../scripts/workflow/工作台使用指南.md) · [完整安装](run.md)
+
+用随附的[示例章节](../scripts/workflow/workspace/sample.md)练习即可。模拟模式可以预览并保存本地文字替换，真实润色需要模型。
+
+- **只练习替换和撤销**　从仓库根目录双击「双击开始.cmd」选 2，或运行 `python start.py --edit`。进入向导后直接看[第一次练习](#第一次练习)。
+- **分析附件或使用 AI 编辑**　先[进入完整环境](run.md#使用完整环境的命令行)，再从 `scripts/workflow` 运行下方命令。待审和撤销记录请用创建它们的入口查找。
 
 ## 只读分析
 
@@ -19,7 +24,7 @@ hybrid-agent run --file ./workspace/sample.md --task "概括本章人物和地�
 
 ## 第一次练习
 
-1. 双击 Windows 启动器“审批修改.cmd”，或运行 `hybrid-agent edit`。选 **1 修改文件**，按编号选择 sample.md。
+1. 体验版已进入向导时，选 **1 修改文件**，按编号选择 `sample.md`。使用完整环境时，可双击「审批修改.cmd」或运行 `hybrid-agent edit` 进入同一功能。
 2. 如果出现模式选择，选 **1 本地替换**。先输入“林舟”，再输入“林川”。这会替换全部匹配处，无需模型。也可直接运行 `hybrid-agent edit --file sample.md --task "林舟 => 林川"`。
 3. 核对路径和差异。减号行是删除内容，加号行是新增内容。选 **1 保存并备份**、**2 重新修改**、**3 取消修改**，或直接回车保留待审稿。修订针对原稿，新要求应包含所有仍需保留的修改。
 4. 稍后重新打开向导，选 **2 继续审批** 或 **3 撤销保存**，从列表选记录。撤销时核对反向差异，输入 1 才恢复原文。命令行也可以用 `hybrid-agent review 编辑编号`、`hybrid-agent undo 编辑编号`、`hybrid-agent audit --thread-id 编辑编号`。将“编辑编号”替换为实际的 edit- 开头编号。

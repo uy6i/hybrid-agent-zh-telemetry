@@ -1,5 +1,9 @@
 # 从任务到审计记录
 
+[返回首页](../README.md) · [工作台操作](../scripts/workflow/工作台使用指南.md) · [MCP 工具速查](../scripts/workflow/hybrid_mcp/README.md#工具速查)
+
+网页的「自动工作流」和 Codex 总管共用下方的协作调度逻辑。标准工作流的选模、升档与审批见[模型选择](#模型选择)。[总管交接](../skills/hybrid-workflow/references/handoff.md)关注每个对话的上下文占用，不能用整个项目的累计 Token 代替。
+
 ## 自动分工和逐级审查
 
 [规划器](../scripts/workflow/src/hybrid_agent/planner.py) 将总目标转为工作项和前置依赖。[执行器](../scripts/workflow/src/hybrid_agent/flows.py) 验证依赖和可用模型，按分区并行执行。T1 交 T2，T2 交 T3。缺少独立审查者时暂停。模型返回的步骤不能声明工具权限或触发本机命令。
