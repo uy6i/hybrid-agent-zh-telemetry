@@ -20,6 +20,16 @@ python start.py --web
 
 [工作台使用指南](scripts/workflow/工作台使用指南.md) · [完整安装](references/run.md) · [MCP 调度](scripts/workflow/hybrid_mcp/README.md) · [审批和撤销](references/files.md)
 
+### 在 Codex 里使用 Hybrid 项目总管
+
+[hybrid-workflow](skills/hybrid-workflow/SKILL.md) 是可单独安装的 Codex 技能。它按总目标协调分工，在派工和验收时检查项目规则与跨系统冲突，正式交付时给出最终汇总报告和质检报告。
+
+1. 按[完整安装说明](references/run.md)启动 8765 端口的工作台，按 [MCP 配置说明](scripts/workflow/hybrid_mcp/README.md)注册 `hybrid`。18765 端口的体验版仅用于单独试跑。
+2. 把 [skills/hybrid-workflow](skills/hybrid-workflow/) 整个文件夹复制到 `$CODEX_HOME/skills/`，未设置 `CODEX_HOME` 时使用 `~/.codex/skills/`。已有同名技能时先备份。
+3. 在 Codex 新对话中试一句「使用 `$hybrid-workflow` 打开右侧工作台，免费模拟校园开放日的分工、审查和汇总」。调用真实模型前需明确授权发送内容及多次计费。
+
+长任务按[交接规则](skills/hybrid-workflow/references/handoff.md)在上下文占用达到 65% 时整理资料，尽量在 80% 前换窗。随附的只读脚本可在本机根据当前 Codex 线程最近一次请求的用量估算占比。没有可靠读数时标为未知，自动换窗取决于用户授权和宿主支持。
+
 ## 1 · 复制给 AI，让它帮你安装
 
 把下面整个方框发给 AI，仓库链接已经写在里面。
