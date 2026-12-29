@@ -1,0 +1,6 @@
+# Copy to hybrid-tools.toml in the application directory. Only register a trusted local stdio server.
+# Arguments are fixed here. Never put credentials in this file.
+# [servers.local_docs]
+# command = 'D:\Tools\docs-server.exe'
+# args = ["--stdio"]
+# tools = ["list_documents", "read_document"]

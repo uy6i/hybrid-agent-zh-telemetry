@@ -74,5 +74,10 @@ def usage_update(state: Mapping, spec, result=None, warn_ratio=0.8) -> dict[str,
     return {
         "last_tokens_in": incoming, "last_tokens_out": outgoing, "last_cost_usd": cost,
         "total_tokens_in": total_in, "total_tokens_out": total_out, "total_cost_usd": total_cost,
+        "usage_snapshot": {
+            "source": source, "window": window if result else 0,
+            "cliff": cliff if result else 0, "used": used,
+            "warning": bool(result and cliff and used >= cliff * warn_ratio),
+        },
         "usage_panel": "\n".join(lines),
     }

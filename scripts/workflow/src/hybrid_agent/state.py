@@ -42,6 +42,10 @@ class ExecutionArtifact(BaseModel):
     used_model: str = "mock"
 
 
+class ChatArtifact(ExecutionArtifact):
+    answer: str = Field(..., min_length=1, description='直接给用户的完整答复，按需使用 Markdown')
+
+
 class EditArtifact(ExecutionArtifact):
     revised_text: str = Field(..., min_length=1, description='仅包含修改后的完整文件，不加解释或额外围栏')
 
@@ -74,6 +78,8 @@ class AgentState(TypedDict, total=False):
 
     # 长上下文守卫状态
     context_tokens_est: int
+    input_token_budget: int
+    effective_tokens_est: int
     context_guard_action: str
     context_guard_note: str
 
@@ -84,6 +90,7 @@ class AgentState(TypedDict, total=False):
     last_tokens_out: int
     last_cost_usd: float
     usage_panel: str
+    usage_snapshot: dict
     total_tokens_in: int
     total_tokens_out: int
     total_cost_usd: float

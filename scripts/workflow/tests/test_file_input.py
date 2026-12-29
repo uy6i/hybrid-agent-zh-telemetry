@@ -53,7 +53,7 @@ class FileTests(unittest.TestCase):
 
     def test_size_and_encoding(self):
         with self.assertRaisesRegex(FileInputError, "上限"):
-            read_files([self.file("large.txt", b"x" * (2097152 + 1))])
+            read_files([self.file("large.txt", b"x" * (2097152 + 1))], limit=2097152)
         path = self.file("note.md", b"123")
         self.assertIn("123", read_files([path], 3))
         with self.assertRaisesRegex(FileInputError, "上限"):
@@ -82,11 +82,11 @@ class FileTests(unittest.TestCase):
             state = graph.invoke(dict(thread_id="test", task=task, file_context=content),
                                  {"configurable": {"thread_id": "test"}})
         self.assertEqual(state["context_tokens_est"], HybridRouter.estimate_tokens(task + "\n\n" + content))
-        self.assertEqual(state["context_guard_action"], "compressed")
+        self.assertEqual(state["context_guard_action"], "warn")
         self.assertIn("加价阈值", state["context_guard_note"])
         effective = crew.call_args.kwargs["task"]
         self.assertEqual(effective, state["effective_task"])
-        self.assertLessEqual(len(effective), 512)
+        self.assertEqual(effective,task+"\n\n"+content)
         self.assertIn("开头", effective)
         self.assertIn("结尾", effective)
         self.assertNotIn("雨" * 50, settings.audit_log_path.read_text(encoding="utf8"))

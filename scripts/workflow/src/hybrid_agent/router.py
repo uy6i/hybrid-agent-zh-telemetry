@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 
 from hybrid_agent.config import Settings
+from hybrid_agent.context_limits import estimate_tokens, input_budget
 from hybrid_agent.state import ProfileName, RoutePlan, TierName
 
 TIER_ORDER: list[TierName] = ["T1", "T2", "T3"]
@@ -45,6 +46,7 @@ class ModelSpec:
     context_cliff_tokens: int
     enabled: bool
     notes: str = ""
+    output: int | None = None
 
 
 @dataclass(frozen=True)
@@ -62,7 +64,19 @@ class HybridRouter:
         self.settings = settings
         self.models: dict[str, ModelSpec] = {}
         self.profiles: dict[str, dict[str, Any]] = {}
-        self._load_config(settings.models_config_path)
+        if settings.web_provider:
+            # 一个连接是独立的模型池，禁止将用户的请求回退到别的服务商。
+            provider = settings.web_provider["protocol"]
+            for row in settings.web_provider["models"]:
+                key = row["id"]
+                self.models[key] = ModelSpec(
+                    key=key, tier=row["tier"], provider=provider, model=provider + "/" + key,
+                    base_url_env="", api_key_env="", price_in_per_1k=row["price_in"]/1000,
+                    price_out_per_1k=row["price_out"]/1000, context_window=row["window"],
+                    context_cliff_tokens=row["cliff"], enabled=True, output=row.get("output"),
+                )
+        else:
+            self._load_config(settings.models_config_path)
 
     def _load_config(self, path: Path) -> None:
         if not path.exists():
@@ -82,7 +96,7 @@ class HybridRouter:
                 context_window=int(item.get("context_window", 1000000)),
                 context_cliff_tokens=int(item.get("context_cliff_tokens", 1000000)),
                 enabled=bool(item.get("enabled", True)),
-                notes=str(item.get("notes", "")),
+                notes=str(item.get("notes", "")), output=item.get("max_output_tokens"),
             )
 
     def is_available(self, model_key: str) -> tuple[bool, str]:
@@ -91,7 +105,7 @@ class HybridRouter:
             return False, f"模型 '{model_key}' 未在 models.yaml 中定义"
         if not spec.enabled:
             return False, f"模型 '{model_key}' 当前在 models.yaml 中处于预留/未启用状态"
-        if self.settings.execution_mode != "mock":
+        if self.settings.execution_mode != "mock" and not self.settings.web_provider:
             api_key = self.settings.get_env_value(spec.api_key_env)
             if not api_key:
                 return False, f"缺少环境变量 {spec.api_key_env}"
@@ -163,6 +177,8 @@ class HybridRouter:
         return self._build_resolved(chosen, "；".join(notes))
 
     def _build_resolved(self, spec: ModelSpec, fallback_note: str) -> ResolvedModel:
+        if self.settings.web_provider:
+            return ResolvedModel(spec, self.settings.web_provider["url"], self.settings.web_key, fallback_note)
         base_url = self.settings.get_env_value(spec.base_url_env) if spec.base_url_env else ""
         api_key = self.settings.get_env_value(spec.api_key_env) if spec.api_key_env else ""
         return ResolvedModel(spec=spec, base_url=base_url, api_key=api_key, fallback_note=fallback_note)
@@ -216,14 +232,7 @@ class HybridRouter:
             return TIER_ORDER[idx + 1]
         return None
 
-    @staticmethod
-    def estimate_tokens(text: str) -> int:
-        """粗略估算中英文混合文本 token 数（无需额外分词依赖，足够用于守卫告警）。"""
-        if not text:
-            return 0
-        cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
-        other = len(text) - cjk
-        return int(cjk * 1.15 + other * 0.30) + 1
+    estimate_tokens = staticmethod(estimate_tokens)
 
     def estimate_cost(self, model_key: str, tokens_in: int, tokens_out: int) -> float:
         spec = self.models.get(model_key)
@@ -246,6 +255,7 @@ class HybridRouter:
                     "status_note": "可用" if ok else reason,
                     "price_in_1m": round(spec.price_in_per_1k * 1000, 2),
                     "price_out_1m": round(spec.price_out_per_1k * 1000, 2),
+                    "context_window": spec.context_window, "input_budget": spec.context_window,  # legacy clients only
                     "context_cliff_tokens": spec.context_cliff_tokens,
                 }
             )

@@ -26,8 +26,10 @@ def prepare(env):
     if not (VENV / "pyvenv.cfg").is_file():
         raise SystemExit("体验环境无效，请换到新解压的文件夹。")
     config = tomllib.loads((FLOW / "pyproject.toml").read_text(encoding="utf8"))
-    deps = [item for item in config["project"]["dependencies"]
-            if not item.startswith(("crewai", "openai"))]
+    # Keep the quick start small. The document/OCR extensions and live models use the full install.
+    core = ("langgraph", "pydantic", "python-dotenv", "pyyaml", "httpx", "starlette",
+            "uvicorn", "websockets", "python-multipart")
+    deps = [item for item in config["project"]["dependencies"] if item.startswith(core)]
     marker = VENV / "mock-requirements.txt"
     if not marker.exists() or marker.read_text(encoding="utf8") != "\n".join(deps):
         print("正在下载本地体验所需的依赖，首次启动请保持联网…", flush=True)
@@ -55,6 +57,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="安装依赖、自检并退出")
     mode.add_argument("--edit", action="store_true", help="自检后直接进入本地文件向导")
+    mode.add_argument("--web", action="store_true", help="打开本机模拟工作台")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         raise SystemExit("请先安装 Python 3.11 或 3.12。")
@@ -65,21 +68,30 @@ def main():
                MODELS_CONFIG_PATH=str(FLOW / "models.yaml"), REQUIRE_HUMAN_APPROVAL="true",
                LANGGRAPH_CHECKPOINT_DB=str(FLOW / "data/local.sqlite"),
                AUDIT_LOG_PATH=str(FLOW / "data/local.jsonl"))
+    env["HYBRID_MOCK_ONLY"]="1"
     prepare(env)
     check(env)
     if args.check:
         return
     print("工作文件夹：", FLOW / "workspace")
     command = [str(PYTHON), "-m", "hybrid_agent.cli", "edit"]
+    def web():
+        print("模拟工作台 http://127.0.0.1:18765/   Ctrl+C 退出", flush=True)
+        return subprocess.call([str(PYTHON), "-m", "hybrid_agent.web", "--port", "18765", "--open"],
+                               cwd=FLOW, env=env)
+    if args.web:
+        sys.exit(web())
     if args.edit:
         sys.exit(subprocess.call(command, cwd=FLOW, env=env))
     while True:
-        option = input("\n1 看模拟演示    2 打开文件修改与撤销向导    回车退出\n请选择：").strip()
+        option = input("\n1 看模拟演示    2 打开文件修改与撤销向导    3 打开模拟工作台    回车退出\n请选择：").strip()
         if not option:
             return
         if option == "1":
             print("演示会故意让前两档失败，再自动切换到第三档，这是预期行为。")
             check(env, verbose=True)
+        elif option == "3":
+            sys.exit(web())
         elif option == "2":
             # 终端逐行交互；通过管道提供答案时，把父进程预读的后续输入也交给向导。
             if not sys.stdin.isatty():

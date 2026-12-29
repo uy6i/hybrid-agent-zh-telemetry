@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import tempfile
+import time
 from pathlib import Path
 
 from hybrid_agent.file_input import CREDENTIAL, TEXT, FileInputError, _read_bytes, _validate
@@ -16,27 +17,27 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def target_for(name):
-    root = Path.cwd() / "workspace"
+def target_for(name, root=None, *, binary=False):
+    root = root or Path.cwd() / "workspace"
     path = Path(name)
     if not path.is_absolute():
         path = (Path.cwd() if path.parts[:1] == ("workspace",) else root) / path
     if (".." in path.parts or not path.is_relative_to(root)
-            or path.suffix.lower() not in TEXT):
-        raise FileInputError("只能修改 workspace 内已有的 txt、md、py、json 或 csv 文件。")
+            or (not binary and path.suffix.lower() not in TEXT)):
+        raise FileInputError("只能修改当前项目内已有的文本和源代码文件。")
     _validate(path)
     for item in (path, *path.parents):
         if item.is_symlink() or getattr(item, "is_junction", lambda: False)():
             raise FileInputError("编辑路径不能包含链接或目录联接。")
         if item == root:
             break
-    if not path.resolve(strict=True).is_relative_to(root.resolve(strict=True)):
+    if root.resolve(strict=True) != root or not path.resolve(strict=True).is_relative_to(root):
         raise FileInputError("文件不在工作目录内。")
     return path
 
 
-def original(name, limit):
-    path = target_for(name)
+def original(name, limit, root=None):
+    path = target_for(name, root)
     raw = _read_bytes(path, limit)
     text = raw.decode("utf-8-sig")
     check_text(text)
@@ -88,9 +89,9 @@ def backup_for(settings, thread):
     return folder / (thread + ".bak")
 
 
-def write_change(settings, audit, state, expected, data, undo=False):
+def write_change(settings, audit, state, expected, data, undo=False, *, root=None):
     thread = state["thread_id"]
-    path = target_for(state["edit"]["path"])
+    path = target_for(state["edit"]["path"], root, binary=True)
     backup = backup_for(settings, thread)
     node = "file_rollback" if undo else "file_save"
 
@@ -99,7 +100,7 @@ def write_change(settings, audit, state, expected, data, undo=False):
                   details={"before": digest(expected), "after": digest(data)})
 
     def verify():
-        if original(path, settings.max_file_bytes)[1] != expected:
+        if _read_bytes(target_for(path, root, binary=True), settings.max_file_bytes) != expected:
             raise FileInputError("文件已被修改，为保护新内容已停止。请重新发起编辑。")
 
     temp = None
@@ -117,8 +118,16 @@ def write_change(settings, audit, state, expected, data, undo=False):
             f.flush()
             os.fsync(f.fileno())
         os.chmod(temp, stat.S_IMODE(path.stat().st_mode))
-        verify()
-        os.replace(temp, path)
+        for delay in (0, .08, .2, .4):
+            if delay:
+                time.sleep(delay)
+            verify()
+            try:
+                os.replace(temp,path)
+                break
+            except PermissionError:
+                if os.name!="nt" or delay==.4:
+                    raise FileInputError("文件正被占用或不可写，请关闭文件并检查权限。") from None
     except (OSError, FileInputError):
         log("blocked")
         raise
@@ -128,7 +137,7 @@ def write_change(settings, audit, state, expected, data, undo=False):
     log("restored" if undo else "saved")
 
 
-def restore_pair(settings, audit, state):
+def restore_pair(settings, audit, state, *, root=None):
     thread = state["thread_id"]
     events = [e for e in audit.read_thread(thread) if e["status"] in ("saved", "restored")]
     if not events or events[-1]["status"] != "saved":
@@ -138,7 +147,8 @@ def restore_pair(settings, audit, state):
         raise FileInputError("备份不安全。")
     with backup.open("rb") as f:
         data = f.read(settings.max_file_bytes + 1)
-    path, raw, _ = original(state["edit"]["path"], settings.max_file_bytes)
+    path = target_for(state["edit"]["path"], root, binary=True)
+    raw = _read_bytes(path,settings.max_file_bytes)
     if digest(data) != state["edit"]["sha"] or digest(raw) != events[-1]["details"]["after"]:
         raise FileInputError("备份或当前文件已变化，已停止回滚。")
     return path, raw, data

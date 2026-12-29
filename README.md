@@ -1,8 +1,24 @@
 # 中文 AI 工作流助手 · hybrid-agent-zh-telemetry
 
-把一章小说交给 AI 润色，**先看它改了哪几句，再决定是否保存**。保存前自动备份，之后还能撤销。运行时可以看到用了多少 Token、预计花多少钱、上下文还剩多少。
+输入一个总目标，工作台会拆出子任务、分配模型、按依赖执行，并把每次送审、返修和汇总画在右侧。普通对话和文件审批可以单独使用。默认模拟模式，不需要 API 密钥。
 
-**第一次用？** 有能操作电脑的 AI，就复制下面这段话。想自己试，直接[下载 ZIP](https://github.com/uy6i/hybrid-agent-zh-telemetry/archive/refs/heads/main.zip)，解压后在 Windows 双击 `双击开始.cmd`。首次体验不需要 API 密钥。
+**第一次用**可以[下载 ZIP](https://github.com/uy6i/hybrid-agent-zh-telemetry/archive/refs/heads/main.zip) 并完整解压。Windows 双击「双击开始.cmd」，选 **3 打开模拟工作台**。也可以在仓库根目录运行以下命令。
+
+~~~shell
+python start.py --web
+~~~
+
+### 用一句话试跑五个分支
+
+在输入框下点「自动工作流」，选中「演示退回」，再发送下面这句话。
+
+> 校园开放日，整理签到人员表；设计参观路线；列举物资与数量；安排志愿者轮班；制定雨天备用方案；最后核对时间和人手冲突
+
+签到、路线、物资、轮班和雨天预案会分成五个独立分支。每个分区默认同时处理两项。等五项都审查通过，系统才会核对冲突，最后生成汇总稿。点击 **回放** 可重看退回和复审。模拟模式只验证流程，真实内容需接入模型。
+
+![五分支模拟任务，左侧汇总结果，右侧显示七项工作及审查状态](references/five-branches.png)
+
+[工作台使用指南](scripts/workflow/工作台使用指南.md) · [完整安装](references/run.md) · [MCP 调度](scripts/workflow/hybrid_mcp/README.md) · [审批和撤销](references/files.md)
 
 ## 1 · 复制给 AI，让它帮你安装
 
@@ -30,7 +46,7 @@ https://github.com/uy6i/hybrid-agent-zh-telemetry
 
 1. [下载完整 ZIP](https://github.com/uy6i/hybrid-agent-zh-telemetry/archive/refs/heads/main.zip)，右键选择 **全部解压**。请放在自己能写入、以后也容易找到的位置。
 2. 打开解压后的文件夹，找到和 `README.md` 放在一起的 **双击开始.cmd**，双击它。若提示找不到 Python，先安装 Python 3.12，安装时勾选 **Add Python to PATH**，再重新打开。
-3. 等待屏幕出现 **自检通过**。输入 `1` 看演示，输入 `2` 打开文件向导。以后仍然双击这一个文件。
+3. 等待屏幕出现 **自检通过**。输入 `1` 看演示，输入 `2` 打开文件向导，输入 3 进入模拟网页。以后仍然双击这一个文件。
 
 ### macOS / Linux
 
@@ -70,6 +86,7 @@ python3 start.py
 | 入口 | 可以做什么 | 是否需要密钥 |
 |---|---|---|
 | `start.py` 或双击开始 | 本地文字替换、预览、备份、撤销，模拟多模型审批和用量面板 | 不需要 |
+| python start.py --web | 一句话编排、逐级审查和流程图回放，使用本机 18765 端口 | 不需要 |
 | [SKILL.md](SKILL.md) | 让支持 Skills 的 AI 按这套步骤处理任务，需在对应客户端注册 | 取决于你使用的 AI 客户端 |
 | [完整工作流](references/run.md) | 启用真实模型分析、润色、审查和自动升档 | 真实调用需要服务凭据，可能收费 |
 
@@ -103,7 +120,7 @@ hybrid-agent run --file ./workspace/sample.md --task "总结这一章，列出�
 hybrid-agent edit
 ```
 
-第一行只读分析，第二行打开审批向导。真实模式下选 AI 修改会把文件内容发给模型，**发送发生在预览之前，保存仍需你批准**。不要上传密钥、私密文件、检查点或审计记录。只读支持多文件及可选的 PDF、Word 文字提取，编辑限已有的 TXT、MD、PY、JSON、CSV 文件。[格式、限制与撤销说明](references/files.md)
+第一行只读分析，第二行打开审批向导。真实模式下选 AI 修改会把文件内容发给模型，**发送发生在预览之前，保存仍需你批准**。不要上传密钥、私密文件、检查点或审计记录。完整环境提供多文件、Office、PDF、图片和源代码处理，文件编辑受项目权限和审批设置约束。[格式、限制与撤销说明](references/files.md)
 
 ## 常见问题
 

@@ -236,3 +236,16 @@ __marimo__/
 
 # Local quick-start environment
 /.venv-mock/
+
+# Local tool registrations, browser data and transient workbench files
+**/hybrid-tools.toml
+*.db
+*.db-*
+*.sqlite-*
+*.key
+*.pem
+*.pfx
+*.p12
+*.tmp
+*.zip
+*.trace

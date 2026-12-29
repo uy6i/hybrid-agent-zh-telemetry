@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="session" content="__SESSION__">
+<link rel="icon" href="data:,"><title>Hybrid · 对话工作台</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studio.css"><link rel="stylesheet" href="/flow.css"><link rel="stylesheet" href="/autoflow.css"><script defer src="/floating-core.js"></script><script defer src="/floating-dom.js"></script>
+<script defer src="/settings.js"></script><script defer src="/app.js"></script><script defer src="/marked.umd.js"></script>
+<script defer src="/rich.js"></script><script defer src="/panels.js"></script>
+<script defer src="/studio.js"></script><script defer src="/dagre.min.js"></script><script defer src="/flow.js"></script><script defer src="/autoflow.js"></script><script defer src="/tools.js"></script><script defer src="/live.js"></script>
+</head>
+<body>
+<aside id="side">
+<header><span class="logo"></span><b>Hybrid</b><button id="fold" data-icon="sidebar" title="收起侧栏"></button></header>
+<nav>
+<button id="new" data-icon="compose">新对话<span class="key">Ctrl K</span></button>
+<button id="search" data-icon="search">搜索对话</button>
+<button id="activity" data-icon="activity">任务中心<span id="runCount"></span></button>
+<button id="waiting" data-icon="clock">待审批<span id="count"></span></button>
+<button id="toolHub" data-icon="command">协作与工具</button>
+<button id="library" data-icon="folder">项目文件</button>
+</nav>
+<div class="projectHead">
+<button id="manageProjects" title="管理分区" aria-label="管理项目分区">项目分区<i data-icon="down"></i></button>
+<button id="pickProject" data-icon="plus" title="选择本机文件夹" aria-label="选择本机文件夹"></button>
+</div>
+<div id="projects"></div>
+<div class="section"><button id="group">最近对话</button><button id="archives" title="已归档" data-icon="archive"></button></div>
+<div id="history"></div>
+<footer><button id="commands" data-icon="command">命令菜单<span class="key">Ctrl ⇧ P</span></button><button class="identity" id="account" aria-haspopup="menu" aria-expanded="false" title="账户与设置"><span>本</span><div><b>本地工作台</b><small id="connected">正在连接</small></div><i data-icon="expand"></i></button></footer>
+</aside>
+<div id="shade"></div>
+<main>
+<header class="top"><button id="unfold" data-icon="sidebar" title="展开侧栏"></button>
+<button id="model"><span id="modelname">自动选择</span><i data-icon="down"></i></button>
+<button id="projectTitle" hidden></button><div class="grow"></div>
+<button id="followAI" type="button" aria-pressed="true"><span class="syncLight"></span><span id="followLabel">跟随 AI</span></button>
+<button id="mode"><span class="dot"></span><span id="modename">模拟模式</span><i data-icon="down"></i></button>
+<button id="theme" data-icon="moon" title="切换深浅色" aria-label="切换深浅色"></button>
+<button id="chatMenu" data-icon="more" title="对话与工具" aria-label="对话与工具"></button>
+<button id="showDesk" aria-label="工作区" aria-expanded="false" title="工作区 · Ctrl + J" data-icon="panel"><span>工作区</span></button>
+</header>
+<button id="syncProblem" hidden type="button">有未同步的副本 · 查看</button>
+<div id="syncNotice" hidden role="status"><span id="syncText"></span><button id="syncView">查看</button><button id="syncDismiss" aria-label="关闭同步提示">×</button></div>
+<div id="findBar" hidden role="search"></div>
+<div id="branchBar" hidden></div>
+<div id="phoneWorkflow" hidden></div>
+<div id="feed"><article id="messages"></article></div>
+<section id="home">
+<div id="welcome"><div id="wave" aria-hidden="true"></div><h1>今天想完成什么？</h1></div>
+<div id="queueBar" hidden></div>
+<div id="compose">
+<div id="complete" role="listbox" hidden></div>
+<div id="chips" hidden></div>
+<button id="latest" hidden title="回到最新消息" aria-label="回到最新消息" data-icon="down"></button>
+<div id="attached" aria-label="已添加的附件"></div>
+<textarea rows="1" id="input" placeholder="发消息，或添加文件一起讨论" aria-label="输入消息"></textarea>
+<div class="tools">
+<button class="toolCircle" id="add" title="添加照片和文件" aria-label="添加照片和文件" data-icon="plus"></button>
+<button id="fileMenu" title="更多附件选项" aria-label="更多附件选项" aria-haspopup="menu" aria-expanded="false" data-icon="down"></button>
+<button class="toolCircle" id="profile" title="选择线路" aria-label="选择线路" aria-haspopup="menu" aria-expanded="false" data-icon="sliders"></button>
+<button class="toolCircle" id="permissions" title="文件权限" aria-label="文件权限" aria-haspopup="menu" aria-expanded="false" data-icon="shield" disabled></button>
+<button id="accessHint" hidden title="切回审批模式">完全访问</button><span class="grow"></span>
+<button id="taskMode" title="任务模式" aria-label="任务模式" data-icon="chat"><span>对话</span></button>
+<button id="mic" title="语音输入" aria-label="语音输入" data-icon="mic"></button>
+<button id="stopTask" aria-label="停止生成" title="停止生成" data-icon="stop" hidden></button>
+<button id="send" title="发送消息" data-icon="up" disabled></button>
+</div>
+<div id="voiceBar" hidden>
+<button id="voiceCancel" title="取消听写（Esc）" aria-label="取消听写" data-icon="close"></button>
+<span class="voiceBars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+<span id="voiceStatus" role="status"></span><span class="grow"></span><span id="voiceTime"></span>
+<button id="voiceDone" title="完成听写，保留文字" aria-label="完成听写" data-icon="check"></button>
+</div>
+</div>
+<div id="contextRow">
+<button id="policy" aria-haspopup="menu" aria-expanded="false"></button>
+<button id="engine" data-icon="route" title="执行方式"></button><button id="autoPlan" data-icon="branch" aria-pressed="false" title="只填写总目标，自动拆解、分派和逐级审查">自动工作流</button><button id="tiered" data-icon="branch" aria-pressed="false" title="开启逐级审查">逐级审查</button><button id="assign" hidden>分工</button><button id="practice" hidden title="仅模拟首轮退回，便于查看返修过程" aria-pressed="false">演示退回</button><span id="length"></span>
+<button id="expandInput" data-icon="maximize" title="展开输入框" aria-label="展开输入框"></button>
+</div>
+<div id="suggest">
+<button data-icon="list" id="plan">制定计划</button><button data-icon="review" id="review">审查代码</button><button data-icon="pen" id="write">润色文章</button><button data-icon="doc" id="summary">总结文件</button><button data-icon="bulb" id="ideas">发散灵感</button><button data-icon="code" id="code">编写代码</button>
+</div>
+</section>
+<div id="footnote">模拟模式仅演示流程，不调用真实模型</div>
+</main>
+<div id="panelShade" hidden></div>
+<section id="desk" aria-label="对话工作区" hidden>
+<div id="split" role="separator" aria-orientation="vertical" aria-label="调整工作区宽度" tabindex="0"></div>
+<header class="deskHead"><div id="deskTabs" role="tablist" aria-label="工作区视图"></div>
+<button id="wideDesk" title="切换全屏工作区" aria-label="切换全屏工作区" data-icon="maximize"></button>
+<button id="hideDesk" data-icon="close" title="关闭工作区" aria-label="关闭工作区"></button></header>
+<div id="deskBody" role="tabpanel"></div></section>
+<div id="dropHint" hidden>松开即可添加照片和文件</div>
+<input id="pick" type="file" multiple accept=".txt,.md,.csv,.json,.py,.js,.mjs,.jsx,.ts,.tsx,.vue,.html,.css,.scss,.rs,.go,.java,.c,.cpp,.h,.hpp,.cs,.sql,.yaml,.yml,.toml,.xml,.swift,.kt,.rb,.php,.pdf,.docx,.pptx,.xlsx,.jpg,.jpeg,.png,.webp" hidden>
+<div id="popup" role="menu" hidden></div>
+<dialog id="dialog" aria-labelledby="caption"><header><strong id="caption"></strong><button id="close" data-icon="close" title="关闭"></button></header><div id="body"></div></dialog>
+<div id="toast" role="status"></div>
+</body></html>

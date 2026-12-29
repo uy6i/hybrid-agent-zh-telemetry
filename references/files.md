@@ -13,9 +13,9 @@ hybrid-agent run --file ./workspace/sample.md --task "概括本章人物和地�
 | 格式 | 读取 | 审批修改 |
 |---|---|---|
 | UTF-8 的 TXT、MD、PY、JSON、CSV | 支持 | 限 workspace 内已有文件 |
-| PDF、DOCX | 可选依赖，提取文字 | 不支持 |
+| PDF、DOCX、XLSX、PPTX、图片及源代码 | 完整环境下读取 | 按格式通过工作台预览、处理或编辑 |
 
-需要 PDF 和 DOCX 时在虚拟环境运行 `python -m pip install -e ".[documents]"`。扫描件需先识别文字。每份文件默认最多 2 MiB，可用 MAX_FILE_BYTES 配置。只读参数允许显式指定 workspace 外的本地普通文件。环境文件、疑似凭据、文件链接和超限附件会被拦截。筛查不能发现所有秘密，请先自行脱敏。
+在完整环境中运行 `python -m pip install -e .` 可安装文档和 OCR 依赖。每份文件默认最多 17.5 MiB，可用 MAX_FILE_BYTES 配置。只读参数允许显式指定 workspace 外的本地普通文件。环境文件、疑似凭据、文件链接和超限附件会被拦截。筛查不能发现所有秘密，请先自行脱敏。
 
 ## 第一次练习
 

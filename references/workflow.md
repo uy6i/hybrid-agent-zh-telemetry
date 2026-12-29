@@ -1,5 +1,11 @@
 # 从任务到审计记录
 
+## 自动分工和逐级审查
+
+[规划器](../scripts/workflow/src/hybrid_agent/planner.py) 将总目标转为工作项和前置依赖。[执行器](../scripts/workflow/src/hybrid_agent/flows.py) 验证依赖和可用模型，按分区并行执行。T1 交 T2，T2 交 T3。缺少独立审查者时暂停。模型返回的步骤不能声明工具权限或触发本机命令。
+
+每次状态变化写入分区数据库，WebSocket 通知页面刷新。窄面板把执行和审查并排显示，完整依赖图可以缩放、平移，节点可以查看历史并重新分派。下文介绍原有标准工作流。
+
 ## 模型选择
 
 | 档位 | experiment 实验线 | creative 创作线 |
@@ -18,10 +24,10 @@
 
 [AgentState](../scripts/workflow/src/hybrid_agent/state.py) 保存 thread_id、run_id、task、effective_task、route_plan、current_tier、current_model_key、escalation_history、门禁结果、审批反馈和累计用量。只跨节点传递可序列化数据，不传递携带凭据的 ResolvedModel。
 
-1. [图](../scripts/workflow/src/hybrid_agent/graph.py) 拒绝去除首尾空白后不足 4 个字符的输入。上下文守卫按汉字和其他字符粗估 Token。超过 MAX_CONTEXT_CHARS_IN_NODE（默认 24000）时保留上限的前 65% 和后 25%，在中间标注省略，原文仍在状态中。未截断时按当前模型加价阈值乘 CONTEXT_WARN_RATIO 预警。
-2. 执行前检查 MAX_GRAPH_STEPS（16）和 MAX_COST_USD（0.30）。预算检查不能限制已发出请求的最终费用。真实 [Crew](../scripts/workflow/src/hybrid_agent/crews/execution_crew.py) 顺序执行分析、复审，禁用 Agent 层任务重试。CREW_TIMEOUT_SECONDS 默认 90 秒，线程等待超时不保证底层网络请求已经取消。
+1. [图](../scripts/workflow/src/hybrid_agent/graph.py) 拒绝去除首尾空白后不足 4 个字符的输入。上下文守卫按汉字和其他字符粗估 Token。正文保留完整，按当前模型加价阈值乘 CONTEXT_WARN_RATIO 预警。
+2. 执行前检查工作流步数以避免异常循环。工作台只统计费用，不设置本地美元上限，实际额度由接口管理。真实 [Crew](../scripts/workflow/src/hybrid_agent/crews/execution_crew.py) 顺序执行分析、复审，禁用 Agent 层任务重试。CREW_TIMEOUT_SECONDS 默认 90 秒，线程等待超时不保证底层网络请求已经取消。
 3. 复审输出 summary、key_findings、recommended_actions、confidence、risks。实际 used_tier、used_model_key、used_model 由程序覆盖。成功调用先记账，再检查置信度是否达到 CONFIDENCE_THRESHOLD（0.75）以及行动建议是否非空。
-4. 抛出异常和门禁失败各计一次失败，不能双计。MAX_STEP_RETRIES 默认 2，零表示不再重试。重试时 T1 → T2 → T3，重新执行上下文守卫。已处于 T3 时剩余预算内可同档重试。识别到 401 或无效令牌时直接熔断，不走升档。用户要求遇错停止时也停止外部批量任务。
+4. 抛出异常和门禁失败各计一次失败，不能双计。MAX_STEP_RETRIES 默认 2，零表示不再重试。重试时 T1 → T2 → T3，重新执行上下文守卫。已处于 T3 时根据重试设置处理。识别到 401 或无效令牌时直接熔断，不走升档。用户要求遇错停止时也停止外部批量任务。
 5. 通过门禁且 REQUIRE_HUMAN_APPROVAL 为真时中断并保留 SQLite 检查点。approve 结束，revise 将反馈送回执行链并保留累计值，reject 终止。普通任务关闭审批后通过门禁即可完成。文件编辑始终要求独立确认，图的完成状态只表示稿件获批，写盘结果以 file_save 审计事件为准。每次修订可能额外计费。
 
 ## 统计与诊断

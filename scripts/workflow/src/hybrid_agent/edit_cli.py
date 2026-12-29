@@ -10,6 +10,7 @@ from pathlib import Path
 from langgraph.types import Command
 
 from hybrid_agent.audit import AuditLogger
+from hybrid_agent.context_limits import guard_input
 from hybrid_agent.edits import (
     backup_for, check_text, digest, original, proposal, replacement, restore_pair, write_change,
 )
@@ -126,8 +127,6 @@ def _run(args, settings, connect):
         thread = "edit-" + uuid.uuid4().hex[:16]
         task = "编辑文件：" + instruction
         context = ATTACHMENT_NOTICE + "\n" + text
-        if not local and len(task) + len(context) + 2 > settings.max_context_chars_in_node:
-            raise FileInputError("文件超出单次编辑范围。为防止截断后覆盖原文，请先拆分文件。")
         edit = {"path": str(path), "sha": digest(raw), "mode": "mock" if local else "hybrid",
                 "instruction": instruction}
         config = {"configurable": {"thread_id": thread}}
@@ -193,8 +192,11 @@ def _run(args, settings, connect):
             check_text(feedback)
             if local:
                 replacement(text, feedback)
-            elif len(feedback) + len(state["effective_task"]) + 12 > settings.max_context_chars_in_node:
-                raise FileInputError("原文和修订意见超过编辑范围，请缩短意见或拆分文件。")
+            elif state.get("input_token_budget"):
+                check = guard_input(state["effective_task"], feedback, state["input_token_budget"],
+                                    settings.max_context_chars_in_node, editing=True)
+                if check.action == "blocked":
+                    raise FileInputError(check.note)
             decision = "revise"
         elif choice == "3":
             decision = "reject"

@@ -2,6 +2,10 @@
 
 只想本地体验？从根目录运行 `python start.py`，不必完成下列步骤。这个入口使用 .venv-mock 和 data/local.sqlite、data/local.jsonl，与完整环境的默认审批记录分开。请用创建审批时的同一入口继续处理。
 
+## 模拟工作台
+
+从仓库根目录运行 python start.py --web，或在启动菜单选 3。打开 [本地体验页](http://127.0.0.1:18765/)。体验版关闭真实模型、API 连接管理和外部工具注册。图片、OCR、Office 和真实模型调用需要完整环境。
+
 ## 安装完整环境
 
 在独立目录使用 Python 3.11 或 3.12。以下是 PowerShell 示例，从仓库根目录开始。离线指安装依赖后无需请求模型服务。已有同名 Python 包时请使用新虚拟环境。
@@ -34,6 +38,16 @@ python -m unittest discover -s tests -v
 以后使用时，在 scripts/workflow 目录重新激活 .venv 即可。PowerShell 如果限制运行激活脚本，可以直接使用 .\.venv\Scripts\python.exe 和 .\.venv\Scripts\hybrid-agent.exe 代替相应命令，无须修改系统安全策略。
 
 默认配置下，演示中 T1、T2 模拟失败，T3 成功。审批前和完成后均为 560 tokens，审计有 16 条事件。若仅需单独演示仪表盘，在仓库根目录运行第一行即可。
+
+## 启动完整网页与桌面窗口
+
+在 scripts/workflow 的完整环境中运行下面的命令，也可以在 Windows 双击该目录下的「启动聊天.cmd」或「启动桌面.cmd」。完整工作台使用本机 8765 端口，MCP 服务使用同一地址。需要 Codex CLI 时请先将可信的可执行程序加入 PATH。
+
+~~~shell
+python -m hybrid_agent.web --open
+~~~
+
+[网页用法](../scripts/workflow/工作台使用指南.md) · [MCP 工具](../scripts/workflow/hybrid_mcp/README.md)。桌面入口使用 Windows 托盘和 Edge 或 Chrome 的独立应用窗口。
 
 ## 文件操作
 

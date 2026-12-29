@@ -56,7 +56,7 @@ def main() -> None:
     p_run = sub.add_parser("run", help="启动一个新的工作流线程")
     p_run.add_argument("--task", required=True, help="任务描述")
     p_run.add_argument("--file", action="append", default=[], metavar="路径",
-                       help="只读附件，可重复传入，默认每个最多 2 MiB。内容会保存到本地检查点，hybrid 下会发送给模型。")
+                       help="只读附件，可重复传入，默认每个最多 17.5 MiB。内容会保存到本地检查点，hybrid 下会发送给模型。")
     p_run.add_argument("--thread-id", default=uuid.uuid4().hex, help="持久化线程 ID")
     p_run.add_argument("--profile", choices=["experiment", "creative"], default="experiment", help="业务线（experiment 或 creative）")
     p_run.add_argument("--tier", choices=["T1", "T2", "T3"], default="", help="强制从指定档位起步")
@@ -105,7 +105,7 @@ def main() -> None:
             print(
                 f"{row['tier']} | {row['key']:9s} | {row['model']:28s} | "
                 f"${row['price_in_1m']:4.2f}/${row['price_out_1m']:5.2f} | "
-                f"加价阈值={row['context_cliff_tokens']:7d} | {row['status_note']}"
+                f"模型窗口={row['context_window']:,} tokens | 加价阈值={row['context_cliff_tokens']:7d} | {row['status_note']}"
             )
         return
 

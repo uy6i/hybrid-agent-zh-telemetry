@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-# 独立模板默认离线。仅显式请求 hybrid 时加载工作目录下的配置。
-if os.getenv("EXECUTION_MODE", "mock").strip().lower() == "hybrid":
-    load_dotenv(Path.cwd() / ".env")
+from hybrid_agent.context_limits import DEFAULT_FILE_BYTES
+
+# Never discover a parent directory's .env or enable a provider implicitly.
+if os.getenv("EXECUTION_MODE", "mock").strip().lower()=="hybrid" and os.getenv("PYTHON_DOTENV_DISABLED")!="1":
+    load_dotenv(Path.cwd()/".env")
 
 
 def _get_bool(name: str, default: bool) -> bool:
@@ -20,6 +22,8 @@ def _get_bool(name: str, default: bool) -> bool:
 
 @dataclass(frozen=True)
 class Settings:
+    web_provider: dict | None = field(default=None, repr=False, compare=False)
+    web_key: str = field(default="", repr=False, compare=False)
     execution_mode: str = os.getenv("EXECUTION_MODE", "mock").strip().lower()
     models_config_path: Path = Path(os.getenv("MODELS_CONFIG_PATH", "./models.yaml"))
 
@@ -36,14 +40,15 @@ class Settings:
     checkpoint_db_path: Path = Path(os.getenv("LANGGRAPH_CHECKPOINT_DB", "./data/checkpoints.sqlite"))
     audit_log_path: Path = Path(os.getenv("AUDIT_LOG_PATH", "./data/audit.jsonl"))
 
-    max_cost_usd: float = float(os.getenv("MAX_COST_USD", "0.30"))
+    # Legacy arguments are accepted for callers restoring an old configuration, never enforced.
+    max_cost_usd: float | None = None
     max_step_retries: int = int(os.getenv("MAX_STEP_RETRIES", "2"))
     max_graph_steps: int = int(os.getenv("MAX_GRAPH_STEPS", "16"))
     crew_timeout_seconds: int = int(os.getenv("CREW_TIMEOUT_SECONDS", "90"))
     confidence_threshold: float = float(os.getenv("CONFIDENCE_THRESHOLD", "0.75"))
     context_warn_ratio: float = float(os.getenv("CONTEXT_WARN_RATIO", "0.80"))
-    max_file_bytes: int = int(os.getenv("MAX_FILE_BYTES", "2097152"))
-    max_context_chars_in_node: int = int(os.getenv("MAX_CONTEXT_CHARS_IN_NODE", "24000"))
+    max_file_bytes: int = int(os.getenv("MAX_FILE_BYTES", str(DEFAULT_FILE_BYTES)))
+    max_context_chars_in_node: int = 0
     require_human_approval: bool = _get_bool("REQUIRE_HUMAN_APPROVAL", True)
 
     def ensure_dirs(self) -> None:

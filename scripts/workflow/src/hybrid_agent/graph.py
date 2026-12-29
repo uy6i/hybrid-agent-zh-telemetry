@@ -11,14 +11,17 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from hybrid_agent.audit import AuditLogger
+from hybrid_agent import direct
+from hybrid_agent.capabilities import ProviderParameterError
 from hybrid_agent.config import Settings
+from hybrid_agent.context_limits import guard_input, input_budget
 from hybrid_agent.crews.execution_crew import run_execution_crew
 from hybrid_agent.router import HybridRouter
 from hybrid_agent.state import AgentState, ExecutionArtifact, TierName
 from hybrid_agent.telemetry import usage_update
 
 
-def build_graph(settings: Settings):
+def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None):
     """确定性 LangGraph 骨架：路由 -> 长上下文守卫 -> CrewAI 协作 -> 质量门禁 -> 自动升档(T1→T2→T3) -> 人工审批 -> 结束/降级。"""
     router = HybridRouter(settings)
     audit = AuditLogger(settings.audit_log_path)
@@ -106,39 +109,25 @@ def build_graph(settings: Settings):
         }
 
     def context_guard(state: AgentState) -> dict[str, Any]:
-        """长上下文守卫：估算 token、预警价格悬崖，并对超长单节点输入执行安全截断摘要提示。"""
+        """长上下文守卫：估算 token 和加价阈值，完整保留输入。"""
         task = state["task"]
         if state.get("file_context"):
             task += "\n\n" + state["file_context"]
         current_model_key = state.get("current_model_key", "luna")
-        spec = router.models.get(current_model_key)
-        est_tokens = router.estimate_tokens(task)
-        cliff = spec.context_cliff_tokens if spec else 272000
-        warn_limit = int(cliff * settings.context_warn_ratio)
-
-        action = "pass"
-        note = f"估算输入约 {est_tokens} tokens（模型加价悬崖 {cliff}）"
-        effective_task = task
-
-        if len(task) > settings.max_context_chars_in_node:
-            head_len = int(settings.max_context_chars_in_node * 0.65)
-            tail_len = int(settings.max_context_chars_in_node * 0.25)
-            omitted = len(task) - head_len - tail_len
-            effective_task = (
-                f"{task[:head_len]}\n\n"
-                f"[context_guard 已压缩中间 {omitted} 字符以控成本，完整原文保留在状态中]\n\n"
-                f"{task[-tail_len:]}"
-            )
-            action = "compressed"
-            note = f"原文 {len(task)} 字符超过单节点上限 {settings.max_context_chars_in_node}，已保留首尾并压缩中间段落"
-        if est_tokens >= warn_limit:
+        spec = router.models[current_model_key]
+        budget = input_budget(spec.context_window)
+        guarded = guard_input(
+            task, state.get("human_feedback", ""), budget, settings.max_context_chars_in_node,
+            editing=state.get("edit", {}).get("mode") == "hybrid",
+        )
+        action, note = guarded.action, guarded.note
+        est_tokens = guarded.estimated
+        cliff = spec.context_cliff_tokens
+        if cliff > 0 and est_tokens >= int(cliff * settings.context_warn_ratio):
             level = "已达到或超过" if est_tokens >= cliff else "已接近"
-            warning = f"估算输入约 {est_tokens} tokens，{level} {current_model_key} 加价阈值（{cliff}）"
-            if action == "compressed":
-                note += "；压缩前" + warning
-            else:
+            note += f"；原始输入{level} {current_model_key} 加价阈值（{cliff:,}）"
+            if action == "pass":
                 action = "warn"
-                note = warning
 
         if state.get("file_context"):
             note = "已包含附件，" + note
@@ -149,11 +138,15 @@ def build_graph(settings: Settings):
             status=action,
             tier=state.get("current_tier", "T1"),
             model=current_model_key,
-            details={"est_tokens": est_tokens, "cliff": cliff, "note": note},
+            details={"est_tokens": est_tokens, "cliff": cliff, "note": note,
+                     "input_token_budget": budget, "effective_tokens_est": guarded.used},
         )
         return {
             "step_count": _bump_step(state),
-            "effective_task": effective_task,
+            "effective_task": guarded.text,
+            "input_token_budget": budget,
+            "effective_tokens_est": guarded.used,
+            **({"last_error": note, "circuit_breaker_tripped": True} if action == "blocked" else {}),
             "context_tokens_est": est_tokens,
             "context_guard_action": action,
             "context_guard_note": note,
@@ -163,27 +156,10 @@ def build_graph(settings: Settings):
     def execute_crew(state: AgentState) -> dict[str, Any]:
         step_count = _bump_step(state)
         retry_count = int(state.get("retry_count", 0))
-        total_cost = float(state.get("total_cost_usd", 0.0))
 
-        # 熔断检查：步数上限 / 成本上限
+        # 仅防止异常工作流循环，费用只记账
         if step_count > settings.max_graph_steps:
             msg = f"超过最大工作流步数 ({settings.max_graph_steps})，触发熔断。"
-            audit.log(
-                run_id=state["run_id"],
-                thread_id=state["thread_id"],
-                node="execute_crew",
-                status="circuit_breaker",
-                error=msg,
-            )
-            return {
-                "step_count": step_count,
-                "circuit_breaker_tripped": True,
-                "last_error": msg,
-                "status": "degraded",
-            }
-
-        if total_cost >= settings.max_cost_usd:
-            msg = f"累计成本 ${total_cost:.4f} 达到上限 ${settings.max_cost_usd:.4f}，触发熔断。"
             audit.log(
                 run_id=state["run_id"],
                 thread_id=state["thread_id"],
@@ -207,31 +183,56 @@ def build_graph(settings: Settings):
             forced_model=forced_model,
         )
 
+        if cancel and cancel.is_set():
+            raise direct.Stopped()
+        if on_model:
+            on_model(resolved.spec.tier, resolved.spec.key)
         simulate_fail_tiers = set(state.get("simulate_fail_tiers") or [])
         should_simulate_fail = tier in simulate_fail_tiers
 
         try:
-            result = run_execution_crew(
-                task=state.get("effective_task") or state["task"],
-                resolved=resolved,
-                human_feedback=state.get("human_feedback", ""),
-                settings=settings,
-                router=router,
-                simulate_fail=should_simulate_fail,
-                editing=bool(state.get("edit")),
-            )
+            images = state.get("context", {}).get("vision_images")
+            if state.get("context",{}).get("engine") in {"stream","codex"} and settings.execution_mode=="hybrid":
+                result = direct.run(state, resolved, router, on_text, cancel)
+            elif images:
+                from hybrid_agent.vision import analyze
+                if settings.execution_mode != "hybrid" or resolved.spec.key != state.get("forced_model"):
+                    raise ValueError("视觉模型已变化")
+                result = analyze(state.get("effective_task") or state["task"], state.get("human_feedback",""),
+                                 images, resolved, router)
+            else:
+                result = run_execution_crew(
+                    task=state.get("effective_task") or state["task"],
+                    resolved=resolved,
+                    human_feedback=state.get("human_feedback", ""),
+                    settings=settings,
+                    router=router,
+                    simulate_fail=should_simulate_fail,
+                    editing=bool(state.get("edit")),
+                    chat=state.get("context", {}).get("web_chat", False),
+                )
             if state.get("edit", {}).get("mode") == "mock":
                 result = replace(result, tokens_in=0, tokens_out=0, est_cost_usd=0.0,
                                  usage_source="本地替换，未调用模型")
+        except direct.Stopped:
+            raise
         except Exception as exc:
+            if cancel and cancel.is_set():
+                raise direct.Stopped()
+            code = getattr(exc,"status_code",None) or getattr(getattr(exc,"response",None),"status_code",None)
+            rejected = code in (400,402,403,413,429) or bool(re.search(r"\b(402|413|429)\b",str(exc)))
             auth_failed = (
                 getattr(exc, "status_code", None) == 401
                 or re.search(r"\b401\b", str(exc)) is not None
                 or "invalid token" in str(exc).lower()
-                or type(exc).__name__ == "AuthenticationError"
+                or code==401 or type(exc).__name__ == "AuthenticationError"
             )
             err_msg = ("模型身份验证失败，已停止重试和升档。" if auth_failed
-                       else f"执行失败（{type(exc).__name__}），请检查服务配置和网络。")
+                       else f"模型执行失败（{type(exc).__name__}），请检查接口与模型配置。")
+            if rejected:
+                err_msg = f"模型服务拒绝请求（HTTP {code or '额度或请求限制'}）。请核对 API 额度、频率和模型参数。"
+            if isinstance(exc, ProviderParameterError):
+                err_msg, rejected = str(exc), True
             audit.log(
                 run_id=state["run_id"],
                 thread_id=state["thread_id"],
@@ -250,10 +251,16 @@ def build_graph(settings: Settings):
                 "last_error": err_msg,
                 "quality_passed": False,
                 "quality_issues": [err_msg],
-                "circuit_breaker_tripped": auth_failed,
-                "status": "degraded" if auth_failed else "executed",
+                "circuit_breaker_tripped": auth_failed or rejected,
+                "status": "degraded" if auth_failed or rejected else "executed",
             }
 
+        if cancel and cancel.is_set():
+            audit.log(run_id=state["run_id"],thread_id=state["thread_id"],node="execute_crew",
+                      status="stopped", tier=resolved.spec.tier, model=resolved.spec.key,
+                      tokens_in=result.tokens_in,tokens_out=result.tokens_out,est_cost_usd=result.est_cost_usd)
+            return {"status":"degraded", "circuit_breaker_tripped":True, "last_error":"已请求停止",
+                    **usage_update(state, resolved.spec, result, settings.context_warn_ratio)}
         audit.log(
             run_id=state["run_id"],
             thread_id=state["thread_id"],
@@ -277,6 +284,7 @@ def build_graph(settings: Settings):
             "current_tier": resolved.spec.tier,
             "current_model_key": resolved.spec.key,
             **usage_update(state, resolved.spec, result, settings.context_warn_ratio),
+            **({"context":dict(state["context"])} if state.get("context",{}).get("persistent") else {}),
             "artifact": result.artifact.model_dump(),
             "last_error": "",
             "status": "executed",
@@ -291,7 +299,7 @@ def build_graph(settings: Settings):
             issues.append("CrewAI 节点未产出结构化 artifact。")
         else:
             artifact = ExecutionArtifact.model_validate(raw_artifact)
-            if artifact.confidence < settings.confidence_threshold:
+            if artifact.confidence < settings.confidence_threshold and (state.get("current_tier") != "T3" or not state.get("context",{}).get("web_chat")):
                 issues.append(
                     f"置信度 {artifact.confidence:.2f} 低于门禁阈值 {settings.confidence_threshold:.2f}。"
                 )
@@ -323,7 +331,7 @@ def build_graph(settings: Settings):
             failures += 1
             updates["retry_count"] = failures
 
-        if not passed and failures <= settings.max_step_retries:
+        if not passed and failures <= settings.max_step_retries and not state.get("context", {}).get("vision_images"):
             nxt = router.next_tier(current_tier)
             if nxt is not None:
                 resolved_next = router.pick_model(
@@ -376,7 +384,9 @@ def build_graph(settings: Settings):
             payload["edit_path"] = state["edit"]["path"]
         resume_value = interrupt(payload)
         decision = str((resume_value or {}).get("decision", "reject")).strip().lower()
-        feedback = str((resume_value or {}).get("feedback", "")).strip()
+        feedback = str((resume_value or {}).get("feedback", ""))
+        if not (state.get("edit",{}).get("create") and state["edit"]["mode"] == "mock"):
+            feedback = feedback.strip()
         if decision not in {"approve", "revise", "reject"}:
             decision = "reject"
 
@@ -387,7 +397,8 @@ def build_graph(settings: Settings):
             status="resumed",
             tier=state.get("current_tier", "T1"),
             model=state.get("current_model_key", ""),
-            details={"decision": decision, "feedback": "" if state.get("edit") else feedback},
+            details={"decision": decision, "feedback": "" if state.get("edit") else feedback,
+                     "source": (resume_value or {}).get("source") if (resume_value or {}).get("source") in ("project_auto","followup") else "human"},
         )
         return {
             "step_count": _bump_step(state),
@@ -475,6 +486,8 @@ def build_graph(settings: Settings):
     ) -> Literal["human_approval", "context_guard", "finalize", "fallback_degrade"]:
         if state.get("quality_passed"):
             return "human_approval" if settings.require_human_approval or state.get("edit") else "finalize"
+        if state.get("context",{}).get("vision_images"):
+            return "fallback_degrade"
         if int(state.get("retry_count", 0)) <= settings.max_step_retries:
             return "context_guard"
         return "fallback_degrade"
@@ -506,7 +519,11 @@ def build_graph(settings: Settings):
         lambda state: "fallback_degrade" if state.get("circuit_breaker_tripped") else "context_guard",
         ["context_guard", "fallback_degrade"],
     )
-    builder.add_edge("context_guard", "execute_crew")
+    builder.add_conditional_edges(
+        "context_guard",
+        lambda state: "fallback_degrade" if state["context_guard_action"] == "blocked" else "execute_crew",
+        ["execute_crew", "fallback_degrade"],
+    )
     builder.add_conditional_edges("execute_crew", route_after_execute)
     builder.add_conditional_edges("quality_gate", route_after_quality)
     builder.add_conditional_edges("human_approval", route_after_human)

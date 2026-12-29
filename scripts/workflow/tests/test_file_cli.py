@@ -35,6 +35,9 @@ class FileCliTests(unittest.TestCase):
                          "--task", "概括本章人物和地点")
             self.assertIn("已包含附件", output)
             self.assertEqual(original, target.read_bytes())
+            cli("run", "--thread-id", "preserve", "--task", "保留这条演示记录")
+            self.assertIn("线程已存在", cli("run", "--thread-id", "preserve", "--task", "第二条演示任务", expect=2))
+            self.assertIn("没有待审批", cli("resume", "--thread-id", "missing", "--decision", "approve", expect=2))
             preview = cli("edit", data="1\n1\n林舟\n林川\n\n")
             tid = re.search(r"edit-[a-f0-9]{16}", preview)[0]
             blocked = cli("resume", "--thread-id", tid, "--decision", "approve", expect=2)

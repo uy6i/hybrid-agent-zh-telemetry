@@ -105,7 +105,13 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(state["retry_count"], 1)
 
     def test_breaker(self):
-        state = self.graph(max_cost_usd=0).invoke(self.task, self.config)
+        for amount in (0.30,10.0,100.0):
+            task=dict(self.task, total_cost_usd=amount,thread_id="test"+str(amount))
+            state=self.graph(max_cost_usd=0.30,require_human_approval=False).invoke(task,{"configurable":{"thread_id":task["thread_id"]}})
+            self.assertFalse(state["circuit_breaker_tripped"])
+            self.assertEqual(state["status"],"completed")
+            self.assertEqual(state["total_cost_usd"],amount)
+        state = self.graph(max_graph_steps=1).invoke(self.task, self.config)
         self.assertTrue(state["circuit_breaker_tripped"])
         self.assertEqual(state["status"], "degraded")
         self.assertIn("无可统计用量", state["final_output"])
