@@ -75,6 +75,8 @@ def setup(db):
         CREATE TABLE IF NOT EXISTS web_forks(
             room TEXT PRIMARY KEY, origin TEXT NOT NULL, anchor TEXT NOT NULL,
             created REAL NOT NULL, title TEXT NOT NULL, items TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS web_continuations(
+            anchor TEXT PRIMARY KEY, room TEXT NOT NULL UNIQUE);
         CREATE TABLE IF NOT EXISTS web_flags(
             tid TEXT PRIMARY KEY, saved INTEGER NOT NULL DEFAULT 0);
     """)
@@ -84,6 +86,28 @@ def branch(db, room):
     row = db.execute("SELECT origin,anchor,items FROM web_forks WHERE room=?", (room,)).fetchone()
     return (dict(origin=row[0], anchor=row[1], items=json.loads(row[2])) if row else
             dict(origin="", anchor="", items=[]))
+
+
+def next_room(db, tid):
+    row = db.execute("SELECT room FROM web_continuations WHERE anchor=?", (tid,)).fetchone()
+    return row[0] if row else ""
+
+
+def room_links(db, room):
+    source = db.execute("SELECT f.origin FROM web_forks f JOIN web_continuations c ON c.room=f.room "
+                        "WHERE f.room=?", (room,)).fetchone()
+    last = db.execute("SELECT tid FROM web_turns WHERE room=? ORDER BY created DESC LIMIT 1", (room,)).fetchone()
+    return dict(continued_from=source[0] if source else "", continuation_room=next_room(db,last[0]) if last else "")
+
+
+def add_continuation(db, room, link):
+    """Commit the immutable parent link and the first real turn in the same transaction."""
+    if not link:
+        return
+    db.execute("INSERT INTO web_continuations(anchor,room) VALUES(?,?)", (link["anchor"], room))
+    db.execute("INSERT INTO web_forks VALUES(?,?,?,?,?,?)",
+               (room,link["origin"],link["anchor"],time.time(),"接续 · "+link["title"],
+                json.dumps(link["items"],ensure_ascii=False)))
 
 
 def merge_rooms(db, records):
@@ -100,6 +124,12 @@ def merge_rooms(db, records):
         records.append(dict(id=link["room"], origin=link["origin"], time=link["created"],
                             name=link["name"] or link["title"], status="done",
                             pinned=bool(link["pinned"]), archived=bool(link["archived"])))
+    lookup = {r["id"]:r for r in records}
+    for link in db.execute("SELECT c.room,f.origin FROM web_continuations c JOIN web_forks f ON c.room=f.room"):
+        if link["room"] in lookup:
+            lookup[link["room"]]["continued_from"] = link["origin"]
+        if link["origin"] in lookup:
+            lookup[link["origin"]]["continuation_room"] = link["room"]
     return sorted(records, key=lambda r: (not r["pinned"], -r["time"]))
 
 

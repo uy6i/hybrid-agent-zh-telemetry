@@ -92,6 +92,8 @@ class AgentState(TypedDict, total=False):
     last_cost_usd: float
     usage_panel: str
     usage_snapshot: dict
+    context_forecast: dict
+    agent_contexts: list[dict]
     total_tokens_in: int
     total_tokens_out: int
     total_cost_usd: float

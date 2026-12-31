@@ -70,15 +70,20 @@ const Studio=(()=>{
   if(!turns.length&&link.origin&&!$('messages').querySelector('.branchHint'))$('messages').append(el('div','branchHint','已创建独立分支，可以在下方继续提问。'))
  }
  function branch(value){
-  link=value||{};const bar=$('branchBar');bar.hidden=!link.origin;
+  link=value||{};const bar=$('branchBar');
+  bar.hidden=!link.origin&&!link.continuation_room;
+  bar.replaceChildren();
   if(link.origin){
    const from=rooms.find(r=>r.id===link.origin)?.name||'原对话';
-   bar.replaceChildren(button('分支自 '+from,'branch',()=>go(link.origin,link.anchor)),el('span','',link.items.length+' 轮'))
+   const label=link.continued_from?'接续自 ':'分支自 ';
+   bar.append(button(label+from,'branch',()=>go(link.origin,link.anchor)));
+   if(!link.continued_from&&link.items?.length)bar.append(el('span','',link.items.length+' 轮'))
   }
+  if(link.continuation_room)bar.append(button('打开接续对话','right',()=>go(link.continuation_room)))
  }
  function inherited(msg){
   if(!link.items?.length)return;
-  const d=el('details','prior');d.append(el('summary','','查看继承的 '+link.items.length+' 轮历史'));
+  const d=el('details','prior');d.append(el('summary','',link.continued_from?'查看接续资料':'查看继承的 '+link.items.length+' 轮历史'));
   d.ontoggle=()=>{
    if(!d.open||d.childElementCount>1)return;
    for(const t of link.items){

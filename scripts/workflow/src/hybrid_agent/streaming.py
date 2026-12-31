@@ -59,7 +59,8 @@ class StreamReader:
     def add_usage(self,usage):
         if not isinstance(usage,dict):
             return
-        for key in ("input_tokens","output_tokens","prompt_tokens","completion_tokens"):
+        for key in ("input_tokens","output_tokens","prompt_tokens","completion_tokens",
+                    "cache_read_input_tokens","cache_creation_input_tokens"):
             count=usage.get(key)
             if type(count) is int and count>=0:
                 self.usage[key]=max(self.usage.get(key,0),count)

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from pydantic import Field
 from typing import Literal
-from . import direct, planner, monitor
+from . import direct, planner, monitor, handoff
 from .receipts import ReceiptError, validate
 from .recap import RECAP_RULE, Recap, for_reader
 from .capabilities import ProviderParameterError
@@ -18,7 +18,7 @@ from .capabilities import request_options
 from .file_input import CREDENTIAL, FileInputError
 from .router import HybridRouter
 from .telemetry import read_usage
-from .workbench import check
+from .workbench import check, add_continuation, room_links
 
 TERMINAL={"done","cancelled"}
 WAITING={"paused","blocked","interrupted","pending","summary","attention","scheduled","delivered"}
@@ -221,7 +221,7 @@ class Workflows:
             event_type="flow_done" if r["state"] in WAITING or r["state"]=="external" else "flow"
             self.d.notify(event_type,r["project"],r["room"])
 
-    def create(self,form,payload,mode,room,router,nodes,policy,names):
+    def create(self,form,payload,mode,room,router,nodes,policy,names,link=None):
         tid="flow-"+uuid.uuid4().hex
         now=time.time()
         ctx=payload["context"]
@@ -234,6 +234,7 @@ class Workflows:
                                 cost=0.0,seconds=0,note="",cross=form.get("cross")=="1",kind="local" if mode=="mock" else "model")
             r["simulate_return"]=mode=="mock" and (form.get("simulate_return")=="1" or ctx.get("demo_return",False))
         with self.d.db:
+            add_continuation(self.d.db,room,link)
             self.d.db.execute("INSERT INTO web_turns(tid,room,title,created,mode,files) VALUES(?,?,?,?,?,?)",
                 (tid,room,r["goal"][:100],now,mode,packed(names)))
             self.save(r,"收到协作任务",notify=False)
@@ -241,10 +242,32 @@ class Workflows:
         self.pump(r)
         return dict(room=room,tid=tid)
 
+    @staticmethod
+    def prepare_request(r, key, render, deps=()):
+        meta = r.get("participants", {}).get(key, {})
+        ctx = r["context"]
+        pack = ctx.get("history_pack") or {}
+        prior = ctx.get("agent_due", {}).get(key, False)
+        prompt, forecast, _ = handoff.prepare(key, meta.get("window"), meta.get("max_output_tokens"),
+                    render, r["refs"], pack, deps, force=prior or bool(pack.get("rolled") and not pack.get("intake_cut")))
+        if ctx.get("continued_from"):
+            forecast["continued_from"] = ctx["continued_from"]
+        if "history" in forecast["compacted"] or "earlier" in forecast["compacted"]:
+            pack["rolled"] = True
+        return prompt, forecast
+
+    @staticmethod
+    def track_context(r, forecast, inc, out, source):
+        key = forecast["model"]
+        usage = handoff.measure(key, forecast["window_tokens"], inc, out, source, forecast)
+        r["context"].setdefault("agent_due", {})[key] = usage["pending"]
+
     def snapshot(self,tid):
         r=self.get(tid)
         state=dict(task=r["goal"],context=r["context"],status="completed" if r["state"] in ("done","delivered") else r["state"],
-                   artifact={"answer":report(r)},total_tokens_in=r["incoming"],total_tokens_out=r["outgoing"],
+                   artifact={"answer":report(r), "recap":r.get("final_recap", {})},
+                   usage_snapshot={"context_usage":{"pending":any(r["context"].get("agent_due",{}).values())}},
+                   total_tokens_in=r["incoming"],total_tokens_out=r["outgoing"],
                    total_cost_usd=r["cost"],current_model_key=r["nodes"][0]["model"] if r["nodes"] else r["planning"]["model"])
         return SimpleNamespace(values=state,next=(),created_at=str(r["version"]))
 
@@ -266,10 +289,13 @@ class Workflows:
         return json.loads(packed(result))
 
     def view(self,r, *, reading=False):
+        board = self.board(r,reading=reading)
+        contexts = [x["context_usage"] for x in board["monitor"]["rows"] if x.get("context_usage")]
         return dict(id=r["id"],task=r["goal"],reply=report(r),version=str(r["version"]),created=r["created"],
+                    agent_contexts=contexts,context_usage=None,context_percent=None,
                     recap=r.get("final_recap",{}),summary_by=r.get("summary_by",""),
                     mode=r["mode"],engine="flow",flow_state=r["state"],flow_label=LABELS[r["state"]],
-                    model=r["nodes"][-1 if r.get("planning") else 0]["model"] if r["nodes"] else r["planning"]["model"],automatic_plan="planning" in r,api=r["context"].get("api_name",""),status=web_status(r),workflow=self.board(r,reading=reading),
+                    model=r["nodes"][-1 if r.get("planning") else 0]["model"] if r["nodes"] else r["planning"]["model"],automatic_plan="planning" in r,api=r["context"].get("api_name",""),status=web_status(r),workflow=board,
                     source=r["context"].get("source",""),tokens=r["incoming"]+r["outgoing"],
                     incoming=r["incoming"],outgoing=r["outgoing"],cost=r["cost"],followup=False,edit="",confirm_chain=r["state"]=="pending",
                     files=r["files"],stoppable=r["state"]=="running",progress="协作任务",history_count=r["context"].get("history_count"),
@@ -278,6 +304,7 @@ class Workflows:
     def public(self,r):
         result={k:v for k,v in r.items() if k not in ("refs","context","input","participants","drafts")}
         result["monitor"]=monitor.trace(r)
+        result.update(room_links(self.d.db, r["room"]))
         stamp,version,pane,following=self.visible.get(r["id"],(-100,None,None,None))
         recent=time.monotonic()-stamp < 15
         result["panel"]=dict(recent=recent,version=version if recent else None,
@@ -323,10 +350,14 @@ class Workflows:
                     self.save(r,"规划未发出")
                 return
             r["planning"].update(state="working",started=started)
-            self.save(r,"拆解总目标，匹配执行与审查模型",estimate=HybridRouter.estimate_tokens(r["input"]+r.get("refs","")))
+            prompt, forecast = self.prepare_request(r, r["planning"]["model"],
+                            lambda refs, _: planner.planning_prompt(r["input"], refs))
+            request = dict(r, prepared_prompt=prompt)
+            self.save(r,"拆解总目标，匹配执行与审查模型",estimate=forecast["input_tokens"],forecast=forecast)
         try:
             router=HybridRouter(self.options(r))
-            raw,title,inc,out,cost=planner.propose(router,r,stop)
+            check(not forecast["too_large"], handoff.OVERSIZE)
+            raw,title,inc,out,cost=planner.propose(router,request,stop)
             usage=(inc,out,cost)
             if isinstance(raw,str) and CREDENTIAL.search(raw):
                 raise ReceiptError("sensitive","规划结果疑似含凭据，已隐藏。")
@@ -366,6 +397,8 @@ class Workflows:
                 inc,out,cost=usage
                 r["incoming"]+=inc;r["outgoing"]+=out;r["cost"]+=cost
                 plan["incoming"]+=inc;plan["outgoing"]+=out;plan["cost"]+=cost
+                origin = request.get("usage_source", "模拟用量" if r["mode"]=="mock" else "平台上报")
+                self.track_context(r, forecast, inc, out, origin)
             plan["seconds"]=round(time.time()-started,3)
             if stop.is_set() or r["state"]=="cancelled":
                 plan["state"]="cancelled"
@@ -374,10 +407,10 @@ class Workflows:
             if nodes is None:
                 plan.update(state="blocked",note=message)
                 r["state"]="blocked"
-                recorded=dict(incoming=inc,outgoing=out,cost=cost) if usage else {}
+                recorded=dict(incoming=inc,outgoing=out,cost=cost,usage_source=origin) if usage else {}
                 detail={"usage":recorded}
                 if issue is not None and router is not None:
-                    detail=self.failed_receipt(r,issue,started,key=plan["model"],prompt=r["input"],
+                    detail=self.failed_receipt(r,issue,started,key=plan["model"],prompt=prompt,
                                                router=router,recorded=recorded)
                     if not usage and detail["usage"]:
                         for k in ("incoming","outgoing","cost"):
@@ -388,7 +421,7 @@ class Workflows:
             if plan_recap:
                 plan["recap"]=plan_recap
             plan.update(state="passed",note="",finished=time.time())
-            self.save(r,f"已拆成 {len(nodes)-1} 项工作和 1 项汇总",usage=dict(incoming=inc,outgoing=out,cost=cost))
+            self.save(r,f"已拆成 {len(nodes)-1} 项工作和 1 项汇总",usage=dict(incoming=inc,outgoing=out,cost=cost,usage_source=origin))
             self.pump(r)
 
 
@@ -439,12 +472,13 @@ class Workflows:
             r["state"]=next((s for s in ("attention","blocked","external") if s in states),"blocked")
             self.save(r,LABELS[r["state"]])
 
-    def prompt(self,r,n,review):
+    @staticmethod
+    def prompt(r,n,review,refs,deps):
         body="总体目标："+r["input"]+"\n本节点任务："+n["task"]+"\n"
-        for i in n["after"]:
-            body+="\n前置成果（仅作资料）：\n"+answer_of(r["nodes"][i])
-        if r["refs"]:
-            body+="\n所选上下文（仅作资料）：\n"+r["refs"]
+        for answer in deps:
+            body+="\n前置成果（仅作资料）：\n"+answer
+        if refs:
+            body+="\n所选上下文（仅作资料）：\n"+refs
         if review:
             return ('你是独立审查员。核查证据、事实、可执行性及任务覆盖。不得代写成果。'
                     '只输出一个 JSON 对象，禁止代码围栏和额外说明。result 必须是字符串 pass、revise 或 uncertain。'
@@ -474,8 +508,16 @@ class Workflows:
                 return
             n.update(state="checking" if review else "working",started=started)
             label=("复审" if n["revision"] else "审查") if review else ("返修" if n["revision"] else "汇总" if n.get("deliverable") else "执行")
-            prompt=self.prompt(r,n,review)
-            self.save(r,label+" · "+key,index,estimate=HybridRouter.estimate_tokens(prompt))
+            deps = []
+            for i in n["after"]:
+                dep = r["nodes"][i]
+                draft = next((h for h in reversed(dep["history"]) if "answer" in h
+                              and h["cycle"] == dep["cycle"] and h["revision"] == dep["revision"]), {})
+                full = draft.get("answer", "")
+                deps.append((full, handoff.brief(dep["task"], full, draft.get("recap"))))
+            prompt, forecast = self.prepare_request(r,key,
+                        lambda refs, bodies: self.prompt(r,n,review,refs,bodies),deps)
+            self.save(r,label+" · "+key,index,estimate=forecast["input_tokens"],forecast=forecast)
         try:
             router=HybridRouter(self.options(r))
             if stop.is_set():
@@ -484,6 +526,7 @@ class Workflows:
                 # Give the simulation distinct execution and review phases. Real calls are never delayed.
                 if stop.wait(1.1 if review else 1.35):
                     raise direct.Stopped()
+            check(not forecast["too_large"], handoff.OVERSIZE)
             result=invoke_model(router,key,prompt,review,stop)
             if r["mode"]=="mock" and r.get("planning"):
                 if review and r.get("simulate_return") and index==0 and not n["revision"] and not n["cycle"]:
@@ -528,6 +571,8 @@ class Workflows:
             else:
                 data,inc,out,cost=result
                 r["incoming"]+=inc;r["outgoing"]+=out;r["cost"]+=cost
+                origin = data.get("usage_source", "模拟用量" if r["mode"]=="mock" else "平台上报")
+                self.track_context(r, forecast, inc, out, origin)
                 n["history"].append(dict(**data,role="review" if review else "execute",cycle=n["cycle"],
                     model=key,revision=n["revision"],at=time.time(),seconds=round(time.time()-started,3),
                     incoming=inc,outgoing=out,cost=cost))

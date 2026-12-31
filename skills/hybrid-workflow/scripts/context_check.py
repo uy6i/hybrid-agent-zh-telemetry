@@ -29,32 +29,48 @@ def latest_usage(log):
     if log is None:
         return None
     with log.open("rb") as f:
-        start = max(0, f.seek(0, 2) - 8 * 1024 * 1024)
-        f.seek(start)
+        size = f.seek(0, os.SEEK_END)
+        start = max(0, size - 8 * 1024 * 1024)
         if start:
+            # If the boundary lands on a line break, keep the entire next event.
+            f.seek(start - 1)
             f.readline()
+        else:
+            f.seek(0)
         tail = f.read().splitlines()
     for line in reversed(tail):
-        if b'"compacted"' in line[:110] and b'"type":"compacted"' in line[:110].replace(b" ", b""):
+        if not line.strip():
+            continue
+        # Field order and payload length vary across Codex log versions.
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
             return None
-        if b'"event_msg"' not in line[:110]:
-            continue
-        if not any(marker in line[:240] for marker in (
-            b'"token_count"', b'"task_started"', b'"task_complete"', b'"turn_aborted"',
-            b'"context_compacted"', b'"thread_rolled_back"',
-        )):
-            continue
-        event = json.loads(line)
+        if not isinstance(event, dict) or event.get("type") == "compacted":
+            return None
         if event.get("type") != "event_msg":
             continue
-        payload = event["payload"]
-        if payload.get("type") != "token_count":
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
             return None
-        info = payload.get("info") or {}
-        used = (info.get("last_token_usage") or {}).get("total_tokens")
+        kind = payload.get("type")
+        if kind in ("task_started", "task_complete", "turn_aborted",
+                    "context_compacted", "thread_rolled_back"):
+            return None
+        if kind != "token_count":
+            continue
+        info = payload.get("info")
+        if not isinstance(info, dict):
+            return None
+        usage = info.get("last_token_usage")
+        if not isinstance(usage, dict):
+            return None
+        used = usage.get("total_tokens")
         window = info.get("model_context_window")
-        if type(used) is int and type(window) is int and used > 0 and window > 0:
-            return used, window, event["timestamp"]
+        timestamp = event.get("timestamp")
+        if (type(used) is int and type(window) is int and used > 0 and window > 0
+                and isinstance(timestamp, str) and timestamp.strip()):
+            return used, window, timestamp
         return None
     return None
 

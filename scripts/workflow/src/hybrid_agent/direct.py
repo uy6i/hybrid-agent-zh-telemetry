@@ -117,6 +117,8 @@ def stream_text(prompt, resolved, timeout, emit, cancel, transport=None):
                 messages=[dict(role="user",content=prompt)])
     from .capabilities import parameters
     data.update(parameters(resolved))
+    if not anth:
+        data["stream_options"] = {"include_usage": True}
     return streaming.read(url,headers,data,anth,timeout,emit,cancel,transport,time.monotonic,resolved.api_key)
 
 

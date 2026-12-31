@@ -32,7 +32,8 @@ class ReceiptError(Exception):
 
     def accounting(self, router, key, prompt):
         if not self.text and not any(self.usage.get(k) for k in
-                ("prompt_tokens","input_tokens","completion_tokens","output_tokens")):
+                ("prompt_tokens","input_tokens","completion_tokens","output_tokens",
+                 "cache_read_input_tokens","cache_creation_input_tokens")):
             return None
         inc, out, source = read_usage(self.usage, prompt, self.text, router.estimate_tokens)
         if not self.text and not (self.usage.get("output_tokens") or self.usage.get("completion_tokens")):

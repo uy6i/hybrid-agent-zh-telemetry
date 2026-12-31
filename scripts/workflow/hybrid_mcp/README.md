@@ -4,6 +4,12 @@
 
 **工作台**显示任务和结果。**Hybrid MCP** 让 Codex 能查进度、派工和处理复核。**项目总管技能**负责分工原则、全局检查、交接和双报告。已有 MCP 的用户可以直接[安装总管技能](#安装总管技能)。
 
+## 上下文预防与接续
+
+普通轮次由 `read_turn` 返回 `agent_contexts` 和单次占用最高的 `context_usage`，协作按 `workflow_status.monitor.rows[].context_usage` 分别查看。每项含 `model`、`role`、`source`、`window_tokens`、`used_tokens`、`percent` 和 `remaining_tokens`。旧数据缺字段时按未知处理。累计 `tokens` 不能代表上下文占用。
+
+`before_percent` 和 `projected_percent` 分别表示交接前后含输出预留的预计占用。`pending` 表示需要在下次带入历史时交接，`handoff` 表示本次已处理，`compacted` 标明材料范围。先在同一项目沿用当前房间和获准的 `history`。工作台先精简较早消息，若保留最近一轮仍预计达 80% 且接续能降到线内，才随新任务创建接续房间。始终按提交回执的实际 `room, tid, monitor_url` 跟进。`continued_from` 指向来源，`continuation_room` 指向后续。查询和刷新均不创建房间或重新派单。历史默认关闭，新请求须明确选择可带入的历史。完整历史模式可复用上一次交接记录，原文仍可用原轮次读取。
+
 ## 开始前
 
 1. 保持[完整工作台](http://127.0.0.1:8765/)运行。MCP 连接本机 `8765`，不连接体验版的 `18765`。

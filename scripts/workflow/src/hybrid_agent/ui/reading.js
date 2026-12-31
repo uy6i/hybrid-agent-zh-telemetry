@@ -329,6 +329,8 @@ const Reader=(()=>{
   const info=el('span','readInfo',label(t)||'');
   if(t.tokens)info.append(el('span','',' · '+fmt(t.tokens)+' tokens'));
   foot.append(info);
+  const usageButton=contextButton(t);
+  if(usageButton)foot.append(usageButton);
   if(t!==turns.at(-1))foot.append(control('最新一轮',null,()=>Team.select(turns.at(-1).id)));
   if(t.workflow)foot.append(control('流程图','branch',()=>Flow.open(t)));
   foot.append(control(t.workflow?'执行明细':'运行记录','activity',()=>Panels.open('trace',t.id),'readDetails'));

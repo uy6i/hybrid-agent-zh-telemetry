@@ -72,6 +72,19 @@ body.reading.open #shade{display:block;position:fixed;inset:0;z-index:8;backgrou
 .readFoot{min-height:45px;font-size:12px;color:var(--sub);gap:3px}
 .readInfo{margin-right:auto;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums}
 .readFoot .readDetails{color:var(--blue)}
+.readFoot .contextButton,.actions .contextButton{font-variant-numeric:tabular-nums;color:var(--sub)}
+.readFoot .contextMarked,.actions .contextMarked{color:var(--blue);font-weight:600}
+.agentUsage{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px 12px;
+ padding:14px 0;border-top:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
+.agentUsage b{overflow-wrap:anywhere}
+.agentUsage strong,.agentUsage p{color:var(--blue)}
+.agentUsage progress,.agentUsage small,.agentUsage p{grid-column:1/-1;margin:0;width:100%}
+.agentUsage progress{height:6px;accent-color:var(--blue)}
+.agentUsage small{color:var(--sub);font-size:12px;line-height:1.55}
+@container chat (max-width:420px){
+ .readFoot:has(.contextButton) .readInfo{display:none}
+ .readFoot .contextButton{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding-inline:3px}
+}
 #messages[data-layout=columns] .readGrid{grid-template-columns:clamp(166px,19%,236px) minmax(0,1fr) clamp(181px,22%,254px)}
 #messages[data-layout=columns] .readOptions{display:none}
 .readRail{display:flex;flex-direction:column;padding:0 9px 12px;gap:3px}

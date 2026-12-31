@@ -23,6 +23,7 @@ class CrewRunResult:
     latency_ms: int
     est_cost_usd: float
     usage_source: str = "平台上报"
+    windows: tuple[dict, ...] = ()
 
 
 def _run_mock_crew(
@@ -137,7 +138,8 @@ def _run_real_crew(
         role="质量审查员",
         goal="审查分析结果是否完整、逻辑一致，并输出严格符合指定结构的最终 JSON。" + ZH_RULE,
         backstory="你是负责兜底的 QA 审查官，只关心事实一致性、可执行性与风险覆盖。",
-        llm=llm,
+        # A separate local client keeps the two per-role counters independent.
+        llm=build_llm(resolved,router),
         verbose=False,
         allow_delegation=False,
         max_retry_limit=0,  # 交由图层区分鉴权错误与可升档错误。
@@ -218,6 +220,17 @@ def _run_real_crew(
     tokens_in, tokens_out, source = read_usage(
         usage, task + feedback_block, artifact.model_dump_json(), router.estimate_tokens
     )
+    # Crew totals describe billing. Never use them as a single context window.
+    draft = getattr(getattr(analysis_task, "output", None), "raw", "") or ""
+    windows = []
+    for role, agent, inp, out in (("analysis", analyst, analysis_task.description, draft),
+                                   ("review", reviewer, review_task.description + draft, output.raw or "")):
+        getter = getattr(agent.llm, "get_token_usage_summary", None)
+        counts = getter() if callable(getter) else None
+        if getattr(counts, "successful_requests", 0) != 1:
+            counts = None
+        inc, gen, origin = read_usage(counts, inp, out, router.estimate_tokens)
+        windows.append(dict(role=role, input_tokens=inc, output_tokens=gen, source=origin))
     est_cost = router.estimate_cost(resolved.spec.key, tokens_in, tokens_out)
 
     return CrewRunResult(
@@ -226,7 +239,7 @@ def _run_real_crew(
         tokens_out=tokens_out,
         latency_ms=latency_ms,
         est_cost_usd=est_cost,
-        usage_source=source,
+        usage_source=source, windows=tuple(windows),
     )
 
 

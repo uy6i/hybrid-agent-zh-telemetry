@@ -9,6 +9,10 @@
 3. 直达链接优先用返回的 `url`，也可由 `list_chats` 匹配，格式为 `http://127.0.0.1:8765/?project=<project>#<room>`。同房间定位到对应轮次。「回放」读历史事件，禁止为回放而重跑。普通对话用 `read_turn`，长回复按 `next_offset` 分页。只有明确需要续写已完成对话时，才给新提交指定 `room` 和获准的历史范围。
 4. 提交或变更后断线时，用 `list_workflows`、`list_chats` 和状态记录交叉核实。找到对应任务就接着读。无法判定请求是否已发出时，说明不确定性与重复计费风险，等用户决定。
 
+续聊时沿用最近成功回执中的 `project` 和 `room`，显式传入获准的 `history`。已授权完整历史时用 `full`，可复用滚动交接资料。工作台若返回 `continued_from`，保留原房间作索引，按回执里的新 `room`、`tid` 和 `monitor_url` 跟进。原轮次的 `continuation_room` 可用于找回接续任务。只查进度或回放时留在指定轮次。
+
+按[预防与自动接续](handoff.md#hybrid-预防与自动接续)检查 `read_turn.agent_contexts` 或 `workflow_status.monitor.rows[].context_usage`。旧版连接缺字段时[只读回查](handoff.md#旧版-mcp-连接)，不要重发。
+
 ## 摘要与原文
 
 普通派单从 `read_turn.recap` 定位，协作用 `workflow_status.monitor.rows[].recap`。摘要含标题、核心摘要、关键结论和待解决问题。核对数字、条件和分歧要看相应版本的正文，审查以 `result` 和完整 `comments` 为准。若旧记录或回复没有摘要，直接读原文，避免为补摘要另发请求。

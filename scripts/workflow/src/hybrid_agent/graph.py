@@ -11,11 +11,11 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from hybrid_agent.audit import AuditLogger
-from hybrid_agent import direct
-from hybrid_agent.capabilities import ProviderParameterError
+from hybrid_agent import direct, handoff
+from hybrid_agent.capabilities import ProviderParameterError, output_for
 from hybrid_agent.receipts import ReceiptError
 from hybrid_agent.config import Settings
-from hybrid_agent.context_limits import guard_input, input_budget
+from hybrid_agent.context_limits import guard_input, input_budget, feedback_block
 from hybrid_agent.crews.execution_crew import run_execution_crew
 from hybrid_agent.router import HybridRouter
 from hybrid_agent.state import AgentState, ChatArtifact, ExecutionArtifact, TierName
@@ -117,18 +117,39 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
     def context_guard(state: AgentState) -> dict[str, Any]:
         """长上下文守卫：估算 token 和加价阈值，完整保留输入。"""
         task = state["task"]
-        if state.get("file_context"):
-            task += "\n\n" + state["file_context"]
+        refs = state.get("file_context", "")
+        ctx = state.get("context") or {}
+        extra = {}
         current_model_key = state.get("current_model_key") or router.pick_model(
             profile=state.get("profile","experiment"),tier=state.get("current_tier","T1")).spec.key
         spec = router.models[current_model_key]
         budget = input_budget(spec.context_window)
+        if ctx.get("web_chat") and ctx.get("engine") != "codex":
+            pack = ctx.get("history_pack") or {}
+            last = (state.get("usage_snapshot") or {}).get("context_usage") or {}
+            task, forecast, compact_refs = handoff.chat(spec.key, budget, output_for(spec), task, refs, ctx,
+                feedback=feedback_block(state.get("human_feedback", "")),
+                force=bool(last.get("pending")))
+            if ctx.get("continued_from"):
+                forecast["continued_from"] = ctx["continued_from"]
+            extra.update(context_forecast=forecast, usage_snapshot={})
+            if forecast["compacted"]:
+                compact_chars = len(compact_refs) - (len(refs) - pack["chars"])
+                extra["file_context"] = compact_refs
+                extra["context"] = dict(ctx, history_pack=dict(pack, chars=compact_chars, rolled=True))
+        elif refs:
+            task += "\n\n" + refs
         guarded = guard_input(
             task, state.get("human_feedback", ""), budget, settings.max_context_chars_in_node,
             editing=state.get("edit", {}).get("mode") == "hybrid",
         )
         action, note = guarded.action, guarded.note
         est_tokens = guarded.estimated
+        forecast = extra.get("context_forecast", {})
+        if forecast.get("handoff"):
+            note += "。已整理历史，保留当前问题和附件"
+        if forecast.get("still_high"):
+            note += "。本轮必要材料或输出预留仍较大，未裁剪正文"
         cliff = spec.context_cliff_tokens
         if cliff > 0 and est_tokens >= int(cliff * settings.context_warn_ratio):
             level = "已达到或超过" if est_tokens >= cliff else "已接近"
@@ -137,7 +158,10 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
                 action = "warn"
 
         if state.get("file_context"):
-            note = "已包含附件，" + note
+            note = ("已包含所选资料，" if ctx.get("web_chat") else "已包含附件，") + note
+        if forecast.get("too_large"):
+            action = "blocked"
+            note = handoff.OVERSIZE
         audit.log(
             run_id=state["run_id"],
             thread_id=state["thread_id"],
@@ -146,10 +170,12 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
             tier=state.get("current_tier", "T1"),
             model=current_model_key,
             details={"est_tokens": est_tokens, "cliff": cliff, "note": note,
+                     "context_forecast":forecast,
                      "input_token_budget": budget, "effective_tokens_est": guarded.used},
         )
         return {
             "step_count": _bump_step(state),
+            **extra,
             "effective_task": guarded.text,
             "input_token_budget": budget,
             "effective_tokens_est": guarded.used,
@@ -159,6 +185,30 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
             "context_guard_note": note,
             "status": "context_checked",
         }
+
+    def record_usage(state, spec, result):
+        update = usage_update(state, spec, result, settings.context_warn_ratio)
+        forecast = state.get("context_forecast")
+        if not forecast:
+            return update
+        rows = []
+        parts = getattr(result, "windows", ()) or (dict(role="execute", input_tokens=result.tokens_in,
+                         output_tokens=result.tokens_out, source=result.usage_source),)
+        for part in parts:
+            is_review = part["role"] == "review"
+            row = handoff.measure(spec.key, spec.context_window, part["input_tokens"], part["output_tokens"],
+                                  part["source"], None if is_review else forecast)
+            row.update(role=part["role"], tier=spec.tier)
+            rows.append(row)
+        peak = max(rows, key=lambda x: x["used_tokens"])
+        meter = dict(peak, handoff=forecast["handoff"], pending=any(x["pending"] for x in rows))
+        for field in ("before_percent", "projected_percent", "reserved_output_tokens", "forecast_action",
+                      "compacted", "still_high", "previous_due", "continued_from"):
+            if field in forecast:
+                meter[field] = forecast[field]
+        update["usage_snapshot"]["context_usage"] = meter
+        update["agent_contexts"] = [*state.get("agent_contexts", []), *rows]
+        return update
 
     def execute_crew(state: AgentState) -> dict[str, Any]:
         step_count = _bump_step(state)
@@ -249,7 +299,7 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
                     from types import SimpleNamespace
                     totals=SimpleNamespace(tokens_in=receipt["incoming"],tokens_out=receipt["outgoing"],
                                            est_cost_usd=receipt["cost"],usage_source=receipt["usage_source"])
-                    extra.update(usage_update(state,resolved.spec,totals,settings.context_warn_ratio))
+                    extra.update(record_usage(state,resolved.spec,totals))
             elif isinstance(exc,TimeoutError):
                 err_msg,rejected="请求超时，结果未确认，请核对原记录再继续。",True
             audit.log(
@@ -283,7 +333,7 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
                       status="stopped", tier=resolved.spec.tier, model=resolved.spec.key,
                       tokens_in=result.tokens_in,tokens_out=result.tokens_out,est_cost_usd=result.est_cost_usd)
             return {"status":"degraded", "circuit_breaker_tripped":True, "last_error":"已请求停止",
-                    **usage_update(state, resolved.spec, result, settings.context_warn_ratio)}
+                    **record_usage(state, resolved.spec, result)}
         audit.log(
             run_id=state["run_id"],
             thread_id=state["thread_id"],
@@ -306,7 +356,7 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
             "step_count": step_count,
             "current_tier": resolved.spec.tier,
             "current_model_key": resolved.spec.key,
-            **usage_update(state, resolved.spec, result, settings.context_warn_ratio),
+            **record_usage(state, resolved.spec, result),
             **({"context":dict(state["context"])} if state.get("context",{}).get("persistent") else {}),
             "artifact": result.artifact.model_dump(),
             "last_error": "",
@@ -472,7 +522,8 @@ def build_graph(settings: Settings, *, on_model=None, on_text=None, cancel=None)
         status = "rejected" if state.get("human_decision") == "reject" else "degraded"
         spec = router.models.get(state.get("current_model_key", ""))
         usage = {}
-        if state.get("last_error") or not state.get("usage_panel"):
+        if not state.get("usage_panel") or (state.get("last_error") and
+                                             not state.get("usage_snapshot", {}).get("context_usage")):
             usage = usage_update(state, spec)
         panel = usage.get("usage_panel") or state["usage_panel"]
         outcome = "已拒绝" if status == "rejected" else "已安全降级"

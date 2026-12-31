@@ -99,6 +99,9 @@ async def check(origin=None):
         assert turn["monitor_url"] == result["monitor_url"] and turn["id"] == result["tid"]
         assert turn["status"] == "pending" and turn["mode"] == "mock", turn["status"]
         assert turn["text"]
+        assert turn["context_percent"] == turn["context_usage"]["percent"]
+        assert turn["agent_contexts"][0]["model"] == model
+        assert turn["context_usage"]["window_tokens"] > 0
         assert (await call("read_turn", room=room, field="task"))["text"] == question
         part = await call("read_turn", room=room, size=3)
         assert part["next_offset"] == 3
@@ -114,6 +117,7 @@ async def check(origin=None):
         ref={k:job[k] for k in ("tid","room")}
         run=await call("workflow_status",**ref,wait_seconds=8)
         assert run["state"]=="external",run["state"]
+        assert all(row["context_usage"]["percent"] == row["context_percent"] for row in run["monitor"]["rows"])
         review_brief=dict(title="模拟复核",summary="已核对模拟产物。",key_findings=["步骤齐全"],open_questions=[])
         await call("submit_review",**ref,node=1,version=run["version"],result="pass",comments="模拟检查",recap=review_brief)
         run=await call("workflow_status",**ref)

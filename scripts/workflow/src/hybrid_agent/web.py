@@ -25,6 +25,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from hybrid_agent.live import LiveUpdates
 from hybrid_agent.recap import for_reader
+from hybrid_agent import handoff
 
 from hybrid_agent.audit import AuditLogger
 from hybrid_agent.config import get_settings
@@ -303,6 +304,8 @@ class Desk:
                         task=safe(s.get("context", {}).get("question") or s.get("task") or row["title"]),
                         reply=row["problem"] or answer(s), model=s.get("current_model_key",""),
                         meter=s.get("usage_snapshot",{}),
+                        context_usage=s.get("usage_snapshot",{}).get("context_usage") or s.get("context_forecast"),
+                        agent_contexts=s.get("agent_contexts",[]),
                         incoming=s.get("total_tokens_in",0), outgoing=s.get("total_tokens_out",0),
                         history_count=(s.get("context") or {}).get("history_count"),
                         history_mode=(s.get("context") or {}).get("history_mode"),
@@ -311,6 +314,11 @@ class Desk:
                         cost=s.get("total_cost_usd",0), edit=str(Path(edit["path"]).relative_to(self.root)) if edit and Path(edit["path"]).is_relative_to(self.root) else ("旧版编辑" if edit else ""),
                         create=edit.get("create",""), automatic=False,
                         feedback=safe(s.get("human_feedback","")), version=snap.created_at)
+            if (status in ("failed", "rejected", "interrupted") and view["context_usage"]
+                    and view["context_usage"].get("source") == "派单前估算"):
+                view["context_usage"] = handoff.measure(view["model"], view["context_usage"]["window_tokens"],
+                                                        None, None, "用量未返回", view["context_usage"])
+            view["context_percent"] = (view["context_usage"] or {}).get("percent")
             if view["engine"]=="codex" and view["usage"]:
                 view["usage"] = ("Codex CLI · 本机账户\n"
                     f"输入 {view['incoming']:,} / 输出 {view['outgoing']:,} tokens\n"
@@ -592,17 +600,27 @@ class Desk:
                     if ((old.get("status") == "completed" or prev["tid"] == followup) and not old.get("edit")
                             and (info.get("engine")=="codex") == (engine=="codex")
                             and info.get("api_revision","") == form.get("revision","")):
-                        yield safe(info.get("question") or old.get("task","")), answer(old)
+                        artifact = old.get("artifact") or {}
+                        last = (old.get("usage_snapshot") or {}).get("context_usage") or {}
+                        yield (safe(info.get("question") or old.get("task","")), answer(old),
+                               artifact.get("recap") or artifact, *handoff.previous(info, last))
 
                 for item in reversed(branch["items"]):
                     if (item["mode"]==mode and item["revision"]==form.get("revision","")
                             and (item.get("engine")=="codex")== (engine=="codex")):
-                        yield item["task"], item["reply"]
+                        yield safe(item["task"]), safe(item["reply"]), {}, False, None
 
             if payload["context"].get("session"):
                 policy="off"
-            history, count = select_history(previous_turns(), task, context, budget,
-                                            opts.max_context_chars_in_node, policy)
+            if engine == "codex":
+                history, count = select_history(((q,a) for q,a,*_ in previous_turns()), task, context, budget,
+                                                opts.max_context_chars_in_node, policy)
+            else:
+                history, pack = handoff.collect(previous_turns(), policy)
+                recent = pack.pop("recent", [])
+                count = pack.get("count", 0)
+                if pack:
+                    payload["context"]["history_pack"] = pack
             payload["context"].update(history_mode=policy, history_count=count)
             payload["file_context"] = context + history
         collaboration=automatic or form.get("collaboration")=="1"
@@ -619,6 +637,38 @@ class Desk:
             else:
                 nodes,review_policy=flows.layout_plan(form,router,plan.initial_model_key,question)
             payload["context"]["engine"]="flow"
+        # Check the actual intake model before acknowledging an earlier draft, creating
+        # a room, or issuing any request. A child is useful only if a smaller handoff fits.
+        link = None
+        ctx = payload["context"]
+        if not name and engine != "codex":
+            key = ctx["planner_model"] if automatic else nodes[0]["model"] if collaboration else plan.initial_model_key
+            spec = router.models[key]
+            if collaboration:
+                def render(data, deps):
+                    if automatic:
+                        return flows.planner.planning_prompt(task,data)
+                    return flows.Workflows.prompt({"input":task},nodes[0],False,data,deps)
+                _, preview, prepared_refs = handoff.prepare(key,spec.context_window,output_for(spec),
+                                             render,payload["file_context"],pack)
+            else:
+                _, preview, prepared_refs = handoff.chat(key,spec.context_window,output_for(spec),
+                                          task,payload["file_context"],ctx)
+            require(not preview["too_large"], handoff.OVERSIZE)
+            if preview["compacted"]:
+                # The initial checkpoint and workflow store only the authorized handoff,
+                # never another copy of the full transcript that triggered it.
+                cut = router.estimate_tokens(payload["file_context"]) - router.estimate_tokens(prepared_refs)
+                pack.update(rolled=True, due=False, chars=len(prepared_refs)-len(context),
+                            intake_kind=preview["compacted"][0], intake_cut=cut)
+                payload["file_context"] = prepared_refs
+            if previous and preview["needs_room"]:
+                existing = workbench.next_room(self.db, previous["tid"])
+                require(not existing, "该轮已有接续对话，请打开接续对话核对结果，避免重复派单。")
+                items = [dict(task=q, reply=summary, mode=mode, revision=ctx["api_revision"],
+                              engine=ctx["engine"], model=key) for q,summary in reversed(recent)]
+                link = dict(origin=room,anchor=previous["tid"],title=question[:45],items=items)
+                ctx["continued_from"] = room
         # 新消息和附件校验成功后才确认，使用同一分区锁串行处理并发请求。
         if followup:
             current = self.snapshot(followup)
@@ -626,13 +676,22 @@ class Desk:
                     and can_continue(current.values), "上一条回复已变化，请重新打开对话。")
             result = self.reader.invoke(Command(resume={"decision":"approve","source":"followup"}), config(followup))
             require(result.get("status") == "completed", "上一条回复未能确认，请刷新查看。")
+        if link:
+            room = uuid.uuid4().hex
         if collaboration:
-            return self.flows.create(form,payload,mode,room,router,nodes,review_policy,names)
-        self.db.execute("INSERT INTO web_turns(tid,room,title,created,mode,files) VALUES(?,?,?,?,?,?)",
-                        (tid,room,payload["context"]["question"][:100],time.time(),mode,json.dumps(names,ensure_ascii=False)))
-        self.db.commit()
-        return self.job(self.rows(room)[-1], payload, opts=opts, grant=grant,
-                        project=form.get("project", "default"), external=form.get("source") != "web")
+            job = self.flows.create(form,payload,mode,room,router,nodes,review_policy,names,link)
+        else:
+            with self.db:
+                workbench.add_continuation(self.db,room,link)
+                self.db.execute("INSERT INTO web_turns(tid,room,title,created,mode,files) VALUES(?,?,?,?,?,?)",
+                                (tid,room,ctx["question"][:100],time.time(),mode,json.dumps(names,ensure_ascii=False)))
+            job = self.job(self.rows(room)[-1], payload, opts=opts, grant=grant,
+                           project=form.get("project", "default"), external=form.get("source") != "web")
+        if link:
+            job.update(continued_from=link["origin"],anchor=link["anchor"])
+            if self.notify:
+                self.notify("finish",form.get("project","default"),link["origin"])
+        return job
 
     def handle(self, form):
         if form.get("op") in toolbox.OPS:
@@ -712,16 +771,28 @@ class Desk:
             if op == "read_text":
                 return workbench.read_text(self, form)
             if op == "detail":
+                if form.get("view") == "mcp_turn" and form.get("source") == "mcp":
+                    # A page of one reply must not re-serialize every earlier long document.
+                    rows = self.rows(room)
+                    pos = int(form.get("turn", "-1"))
+                    if pos < 0:
+                        pos += len(rows)
+                    require(0 <= pos < len(rows), "找不到该对话或轮次。")
+                    tid = rows[pos]["tid"]
+                    links = workbench.room_links(self.db, room)
+                    links["continuation_room"] = workbench.next_room(self.db, tid)
+                    return dict(turns=self.detail(room, single=tid), count=len(rows), turn=pos, **links)
                 if form.get("view") == "reading" and form.get("source") == "web":
                     # Avoid pulling inherited documents and prior workflow bodies on each event.
                     branch = self.db.execute("SELECT origin,anchor FROM web_forks WHERE room=?", (room,)).fetchone()
                     return dict(turns=self.detail(room, focus=form.get("tid","")),
-                                branch=dict(branch) if branch else {})
+                                branch={**(dict(branch) if branch else {}), **workbench.room_links(self.db, room)})
                 if form.get("view") == "turn" and form.get("source") == "web":
                     turns = self.detail(room, single=form["tid"])
                     require(len(turns) == 1)
                     return dict(turns=turns)
                 link=workbench.branch(self.db,room)
+                link.update(workbench.room_links(self.db,room))
                 for item in link["items"]:
                     item.pop("revision",None)
                 return dict(turns=self.detail(room), branch=link)

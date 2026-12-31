@@ -21,6 +21,7 @@ mcp = FastMCP(
         "任务提交和操作成功后，工作台自动通知跟随中的页面。新建、接续或改派时复用当前对话右侧的工作台，"
         "核对当前分区、轮次、模式和模型。没有可见页面或页面未跟上时打开 monitor_url，不要重复发单。"
         "各档均失败或授权范围内无可行路径时，立即告知用户并询问由 Codex 接手还是等接口恢复，禁止自行接管。"
+        "普通对话看 read_turn.agent_contexts，协作看 workflow_status.monitor.rows 的 context_usage。先整理历史，必要时自动接续。使用提交回执中的 room 和 tid，旧轮有 continuation_room 时先查接续对话，不得重发。"
         "各档模型在原回复中附带 recap。由当前 Codex 核对正文并完成面向用户的最终汇总，不另调模型做摘要。"
         "用 report_codex 记录用户明确的选择及本机阶段性结果。完成的协作文本为 delivered，直接汇报并可续聊。文件操作仍由用户确认。提交超时先查对话。"
     ),
@@ -115,6 +116,15 @@ def list_models(project: Project = "default", mode: Literal["mock", "hybrid"] = 
             "models": [{k: row[k] for k in keys} for row in state["models"][mode]]}
 
 
+def continuation_links(project, data):
+    links = {}
+    for field in ("continued_from", "continuation_room"):
+        if data.get(field):
+            links[field] = data[field]
+            links[field+"_url"] = link(project, data[field])
+    return links
+
+
 @mcp.tool(annotations=READ)
 def list_chats(project: Project = "default", search: str = "", archived: bool = False,
                offset: Offset = 0, limit: Annotated[int, Field(ge=1, le=40)] = 10) -> dict[str, Any]:
@@ -123,7 +133,7 @@ def list_chats(project: Project = "default", search: str = "", archived: bool = 
         rows = request(client, "list", project=project)["rooms"]
     rows = [r for r in rows if r["archived"] == archived and search.casefold() in r["name"].casefold()]
     items = [{"room": r["id"], "title": r["name"][:150], "status": r["status"],
-              "url": link(project, r["id"])} for r in rows[offset:offset + limit]]
+              "url": link(project, r["id"]), **continuation_links(project,r)} for r in rows[offset:offset + limit]]
     return {"total": len(rows), "chats": items}
 
 
@@ -132,24 +142,29 @@ def read_turn(room: Room, project: Project = "default", turn: int = -1,
               field: Literal["reply", "task"] = "reply", offset: Offset = 0,
               size: Annotated[int, Field(ge=1, le=12000)] = 5000,
               wait_seconds: Annotated[int, Field(ge=0, le=20)] = 0) -> dict[str, Any]:
-    """读取单轮回复或问题，turn 从 0 开始，-1 表示最后一轮。可等候运行结束，用 next_offset 分段取长文。"""
+    """读取单轮回复或问题。agent_contexts 为分次用量和交接状态。接续后核对 continuation_room 或 continued_from。turn 从 0 开始，-1 是末轮。按 next_offset 分页。"""
     deadline = time.monotonic() + wait_seconds
     with desk() as client:
         while True:
-            turns = request(client, "detail", project=project, room=room)["turns"]
-            if not turns or not -len(turns) <= turn < len(turns):
+            data = request(client, "detail", project=project, room=room, view="mcp_turn", turn=str(turn))
+            turns = data["turns"]
+            count = data.get("count", len(turns))
+            if not turns or not -count <= turn < count:
                 raise ToolError("找不到该对话或轮次，请检查 project、room 和 turn。")
-            row = turns[turn]
+            row = turns[0] if "turn" in data else turns[turn]
             left = deadline - time.monotonic()
             if row["status"] != "running" or left <= 0:
                 break
             time.sleep(min(1.4, left))
     value = row[field] or ""
     result = {k: row.get(k) for k in ("id", "mode", "model", "status", "tokens", "cost", "version")}
+    result.update(continuation_links(project, data))
+    result.update(context_percent=row.get("context_percent"), context_usage=row.get("context_usage"),
+                  agent_contexts=row.get("agent_contexts", []))
     if field == "reply" and row.get("recap"):
         result["recap"] = row["recap"]
     return {**result, "url": link(project, room), "monitor_url": monitor_link(project, room, row["id"]),
-            "turn": turn % len(turns), "count": len(turns),
+            "turn": turn % count, "count": count,
             "field": field, "text": value[offset:offset + size], "total_chars": len(value),
             "next_offset": offset + size if offset + size < len(value) else None}
 
@@ -180,7 +195,7 @@ def submit(mode, text, project, model, room, profile, history, effort="auto",max
                            model=model, profile=profile, history_mode=history, revision=revision,
                            api_effort=effort,max_output_tokens=max_output_tokens or "")
     new_room = response["room"]
-    return {**response, "submitted": True, "mode": mode, "project": project, "room": new_room,
+    return {**response, **continuation_links(project,response), "submitted": True, "mode": mode, "project": project, "room": new_room,
             "url": link(project, new_room), "next": "用 read_turn 查结果，待审批请在工作台处理。"}
 
 
@@ -218,7 +233,7 @@ def dispatch(text, steps, project, cross_review, mode, profile, history, room,ef
             steps=json.dumps([s.model_dump() for s in (steps or [])],ensure_ascii=False),cross=int(cross_review),
             api_effort=effort,max_output_tokens=max_output_tokens or "",
             confirm_cost="确认真实调用" if mode=="hybrid" else "")
-    return {**result,"url":link(project,result["room"]),"automatic":automatic,
+    return {**result,**continuation_links(project,result),"url":link(project,result["room"]),"automatic":automatic,
             "monitor_url":monitor_link(project,result["room"],result["tid"]),"next":
             "用 workflow_status 跟进自动拆解、逐级审查和最终汇总，文本审查完成后直接交付。" if automatic else "用 workflow_status 查看进度和成果。T3 等待 Codex 审查，全部通过后用 submit_summary 汇总，文本审查完成后直接交付。"}
 
@@ -252,6 +267,7 @@ def workflow_status(room:Room,tid:str,project:Project="default",node:int=-1,wait
                 break
             time.sleep(.35)
     result["monitor_url"]=monitor_link(project,room,tid)
+    result.update(continuation_links(project,result))
     if node>=0:
         result["nodes"]=[n for n in result["nodes"] if n["index"]==node]
         if "monitor" in result:

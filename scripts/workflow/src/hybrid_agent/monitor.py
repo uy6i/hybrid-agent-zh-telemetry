@@ -4,6 +4,7 @@ import re
 import time
 
 from .workbench import check
+from . import handoff
 from .capabilities import output_for
 
 # v0.3 recorded model keys, without the tier of the previous assignee.
@@ -79,7 +80,7 @@ def trace(run, *, compact=False):
                     tier=meta.get("tier") or (e.get("tier") if role=="execute" else None) or tier or LEGACY.get(key, "unknown"),
                     name=meta.get("name", key), window=meta.get("window"),
                     effort=meta.get("effort"), max_output_tokens=meta.get("max_output_tokens"),
-                    estimate=e.get("estimate"), task=task, status="running")
+                    estimate=e.get("estimate"), task=task, status="running", forecast=e.get("forecast"))
         rows.append(item)
         active[e.get("node")] = item
         return item
@@ -167,6 +168,22 @@ def trace(run, *, compact=False):
     if run["state"] not in ("running","paused"):
         for item in active.values():
             item["status"]="unknown"
+
+    for row in rows:
+        forecast = row.pop("forecast", None)
+        if not forecast:
+            continue
+        if row.get("incoming") is None:
+            info = dict(forecast)
+            if row["status"] != "running":
+                info = handoff.measure(forecast["model"], forecast["window_tokens"], None, None,
+                                       "用量未返回", forecast)
+        else:
+            origin = row.get("usage_source") or ("模拟用量" if run["mode"] == "mock" else "平台上报")
+            info = handoff.measure(forecast["model"], forecast["window_tokens"],
+                                   row["incoming"], row["outgoing"], origin, forecast)
+        info.update(role=row["role"], node=row["node"], seq=row["seq"], tier=row["tier"])
+        row.update(context_usage=info, context_percent=info["percent"])
 
     # Count failed lanes only for the same unresolved node, never across projects or jobs.
     failures = defaultdict(set)

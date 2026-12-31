@@ -21,7 +21,12 @@ def read_usage(usage, input_text, output_text, estimate):
                 return value
         return None
 
-    incoming = count("prompt_tokens", "input_tokens")
+    # Native Messages splits input across three disjoint counters. OpenAI and
+    # CrewAI already include cache in prompt_tokens (and expose cache as a detail).
+    incoming = count("prompt_tokens")
+    if incoming is None:
+        incoming = sum(count(name) or 0 for name in
+                       ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")) or None
     outgoing = count("completion_tokens", "output_tokens")
     return (
         incoming or estimate(input_text),
@@ -41,6 +46,8 @@ def usage_update(state: Mapping, spec, result=None, warn_ratio=0.8) -> dict[str,
     source = getattr(result, "usage_source", "平台上报") if result else "本次无可统计用量"
     model = f"{spec.tier}:{spec.key} ({spec.model})" if spec else "未选择模型"
     used = incoming + outgoing
+    windows = getattr(result, "windows", ())
+    peak = max((x["input_tokens"] + x["output_tokens"] for x in windows), default=used)
     lines = [
         "【用量仪表盘】",
         "输出语言：简体中文",
@@ -54,17 +61,17 @@ def usage_update(state: Mapping, spec, result=None, warn_ratio=0.8) -> dict[str,
     cliff = spec.context_cliff_tokens if spec else 0
     if window > 0 and result:
         lines.append(
-            f"上下文窗口：总容量 {window:,} / 本次已用约 {used:,}（{used / window:.2%}）"
-            f" / 剩余可用约 {max(0, window - used):,} tokens"
+            f"上下文窗口：总容量 {window:,} / 单次最高占用约 {peak:,}（{peak / window:.2%}）"
+            f" / 剩余可用约 {max(0, window - peak):,} tokens"
         )
     else:
         lines.append("上下文窗口：暂无可用估算")
     if cliff > 0 and result:
-        remaining = cliff - used
+        remaining = cliff - peak
         if remaining <= 0:
             note = "已达到阈值" if not remaining else f"已超过阈值约 {-remaining:,} tokens"
         else:
-            note = "已接近阈值" if used >= cliff * warn_ratio else ""
+            note = "已接近阈值" if peak >= cliff * warn_ratio else ""
         lines.append(
             f"距加价悬崖（{cliff:,}）：还剩约 {max(0, remaining):,} tokens"
             + (f"，{note}" if note else "")
@@ -76,8 +83,8 @@ def usage_update(state: Mapping, spec, result=None, warn_ratio=0.8) -> dict[str,
         "total_tokens_in": total_in, "total_tokens_out": total_out, "total_cost_usd": total_cost,
         "usage_snapshot": {
             "source": source, "window": window if result else 0,
-            "cliff": cliff if result else 0, "used": used,
-            "warning": bool(result and cliff and used >= cliff * warn_ratio),
+            "cliff": cliff if result else 0, "used": peak,
+            "warning": bool(result and cliff and peak >= cliff * warn_ratio),
         },
         "usage_panel": "\n".join(lines),
     }

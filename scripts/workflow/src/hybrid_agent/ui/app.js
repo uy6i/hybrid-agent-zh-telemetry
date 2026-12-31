@@ -119,9 +119,9 @@ async function refresh(){
 }
 function closeSide(){root.classList.remove('open')}
 const policies={
- compact:['最近一轮','仅引用最近一轮完整问答'],
- balanced:['均衡','引用最近五轮完整问答'],
- full:['全部','引用符合条件的全部问答'],
+ compact:['最近一轮','仅引用最近一轮，达线时自动交接'],
+ balanced:['均衡','引用最近五轮，达线时自动交接'],
+ full:['全部','引用全部符合条件的问答，达线后沿用交接记录'],
  off:['不引用','仅发送当前问题和所选附件']
 };
 let policy='balanced';
@@ -181,7 +181,7 @@ function openRoom(id,sent=false){
 let displayedVersion='';
 function messageVersion(result){
  // WebSocket completion can race the initial fetch. Keep selections and open menus on an identical refresh.
- return JSON.stringify([room,Team.focusId(room),Reader.classic,readOnly,result.branch?.origin,result.turns.map(t=>[
+ return JSON.stringify([room,Team.focusId(room),Reader.classic,readOnly,result.branch?.origin,result.branch?.continuation_room,result.turns.map(t=>[
   t.id,t.version,t.status,t.followup,t.saved,t.bookmarked,t.stoppable,t.stopping,t.progress,t.partial?.length,
   t.diff?.length,t.reply?.length,t.canvas
  ])])
@@ -303,6 +303,8 @@ function render(){
   if(!t.canvas&&t.guard&&/省略|保留首尾|无法|拆分/.test(t.guard))reply.append(el('small','warn',t.guard));
   const bar=el('div','actions');
   if(t.reply||t.diff)bar.append(button('复制','copy',()=>navigator.clipboard.writeText(t.diff||t.reply).then(()=>toast('已复制')).catch(error)));
+  const ctxBtn=contextButton(t);
+  if(ctxBtn&&!t.canvas)bar.append(ctxBtn);
   if(t.usage&&!t.canvas)bar.append(button('本轮明细','chart',()=>{modal('本轮用量');
    if(t.incoming!=null)body.append(breakdown(t));
    if(t.history_count!=null)body.append(el('p','','历史策略 · '+policies[t.history_mode][0]+'，选入 '+t.history_count+' 轮问答'));
@@ -651,6 +653,47 @@ $('ideas').onclick=()=>setText('请围绕以下主题提出 5 个不同角度的
 $('code').onclick=()=>setText('请编写一段可运行的代码，并说明如何使用。需求是：\n');
 const showHelp=()=>{modal('使用帮助');for(const s of ['默认 Enter 发送，Shift + Enter 换行，Ctrl + K 新建对话。','发送箭头左侧的麦克风可用中文听写。点对勾保留文字，点叉号或按 Esc 恢复原稿。浏览器可能使用在线语音服务。','模拟模式演示流程；切到真实模型后才会发起付费请求。首选模型不可用时请检查本机配置。','左侧记录保存在本机。点击对话旁的三个点可重命名、置顶、归档和导出。对话按所选历史范围引用问答，附件不会自动重新发送。点击附件可在本机查看识别结果。','点击项目分区旁的 + 选择本机文件夹。分区的会话和审批独立，切换后默认模拟模式。分区名称可修改，不会更改磁盘目录。','点 + 直接选照片和文件，旁边的小箭头打开更多工具。也可拖放或粘贴附件。发送下一条消息即确认上一条普通回复，文件写入仍按权限审批。默认在保存前审批。完全访问仅对本页的当前项目生效，自动新建和修改文件，移入回收站仍须确认。','关网页不影响后台服务。退出服务会中断正在生成的请求，重新启动后可找回已保存结果。'])body.append(el('p','',s))};
 function fmt(n){return n.toLocaleString('zh-CN')}
+function contextButton(t){
+ const rows=t.agent_contexts?.length?t.agent_contexts:(t.context_usage?[t.context_usage]:[]);
+ if(!rows.length)return null;
+ const pct=n=>n==null?'未知':Number(n.toFixed(2))+'%';
+ const rolled=rows.some(r=>r.handoff),high=rows.some(r=>r.pending);
+ const peak=Math.max(...rows.map(r=>r.percent??-1));
+ const label=rows.some(r=>r.continued_from)?'已接续 · 占用':rolled?'已整理 · 占用':high?'待整理 · 占用':'上下文';
+ const summary=label+(peak<0?' 未知':' '+pct(peak));
+ const b=button(summary,null,()=>{
+  modal('上下文与交接');
+  body.append(el('p','', '按单次请求显示。预计占用含输出预留，交接仅整理发给模型的资料，原对话和全部原文仍可查看。'));
+  const roles={execute:'执行',analysis:'分析',review:'复核',plan:'规划'};
+  for(const r of rows){
+   const box=el('section','agentUsage');
+   const title=[r.node!=null?'步骤 '+(r.node+1):'',r.tier==='mock'?'模拟':r.tier,r.model,roles[r.role]].filter(Boolean);
+   box.append(el('b','',title.join(' · ')),el('strong','',pct(r.percent)));
+   if(r.used_tokens!=null&&r.window_tokens){
+    box.append(meter(r.used_tokens,r.window_tokens,'单次占用'));
+    box.append(el('small','',r.source+' · 已用 '+fmt(r.used_tokens)+' / '+fmt(r.window_tokens)+' · 剩余约 '+fmt(r.remaining_tokens)));
+   }else box.append(el('small','',r.source||'用量未知'));
+   if(r.projected_percent!=null){
+    const change=r.handoff?'原预计 '+pct(r.before_percent)+' → 交接后预计 ':'预计占用 ';
+    box.append(el('small','',change+pct(r.projected_percent)+' · 预留输出 '+fmt(r.reserved_output_tokens)));
+   }
+   if(r.handoff){
+    const what=r.compacted.map(x=>({history:'历史消息',earlier:'较早的消息',dependencies:'前置成果'})[x]).join('和');
+    const reason=r.continued_from?'已在新对话接续，原文保留在旧对话。':'已在当前对话整理'+what+'。';
+    box.append(el('p','',reason));
+   }
+   if(!r.pending&&!r.handoff){
+    if(r.action==='prioritize_handoff')box.append(el('p','','接近交接线，优先整理下一次交接资料。'));
+    else if(r.action==='prepare')box.append(el('p','','已进入交接准备阶段。'));
+   }
+   if(r.pending)box.append(el('p','',r.still_high?'必要材料占用较高，请留意下一轮的附件和输出预留。':'下次发送前会先整理历史，确有需要才新开接续对话。'));
+   body.append(box)
+  }
+ },'contextButton'+(rolled||high?' contextMarked':''));
+ b.title='上下文与交接 · '+summary+'（本轮单次最高占用）';
+ b.setAttribute('aria-label',b.title);
+ return b
+}
 function meter(value,max,title){
  const bar=el('progress');bar.max=max||1;bar.value=value;
  bar.title=title+' · '+fmt(value)+' / '+fmt(max);

@@ -95,7 +95,12 @@ const Team=(()=>{
    parts.push(tokens(x)==null?'用量未返回':num(x.incoming)+' 输入 / '+num(x.outgoing)+' 输出');
    if(x.cost!=null)parts.push('估算 $'+x.cost.toFixed(6));
    if(x.usage_source)parts.push(x.usage_source);
-   if(x.window&&(x.incoming!=null||x.estimate!=null)){
+   if(x.context_usage){
+    const c=x.context_usage;
+    parts.push(c.percent==null?'上下文未知':'上下文约 '+c.percent+'% · 剩余约 '+num(c.remaining_tokens));
+    if(c.handoff)parts.push(c.continued_from?'新对话接续':'已整理上下文');
+    if(c.pending)parts.push('下次派单前检查')
+   }else if(x.window&&(x.incoming!=null||x.estimate!=null)){
     const n=x.incoming??x.estimate;
     parts.push('输入约占 '+(n*100/x.window).toFixed(2)+'%'+(x.incoming==null?'（估算）':''))
    }else parts.push('上下文未知')
